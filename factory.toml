@@ -4,6 +4,8 @@
 # core      the minimal Debian 13 root filesystem every image starts from (not published as an image)
 # debian    core as a one-layer OCI image: ghcr.io/foreverworks/debian
 # node-<N>  debian plus the nodejs.org release tarball of Node.js N: ghcr.io/foreverworks/node
+# base      core, cloud-init and the usual userland of a cloud image, as an Incus container image (a
+#           metadata tarball and a squashfs, built from the same snapshots; not an OCI image)
 #
 # Every supported Node.js LTS line has an image. A line leaves on its end-of-life date (DESIGN.md, 4).
 schema = 1
@@ -16,6 +18,9 @@ architectures = ["amd64"]
 [modules.node]
 use = "builtin:node-tarball"      # checked against Node.js's signed SHASUMS256.txt.asc at fetch
 
+[modules.vendor-deb]
+use = "builtin:deb"               # a vendor .deb from the lock, checked through the vendor's signed InRelease
+
 [images.core]
 kind = "core"
 packages = ["ca-certificates", "tzdata"]
@@ -23,22 +28,55 @@ packages = ["ca-certificates", "tzdata"]
 [images.debian]
 kind = "oci"
 parent = "core"
-oci = { cmd = ["/bin/bash"], env = { LANG = "C.UTF-8" }, labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-oci-images", "org.opencontainers.image.title" = "debian", "org.opencontainers.image.description" = "Minimal Debian 13 (trixie) built from a pinned snapshot, with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
+oci = { cmd = ["/bin/bash"], env = { LANG = "C.UTF-8" }, labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-images", "org.opencontainers.image.title" = "debian", "org.opencontainers.image.description" = "Minimal Debian 13 (trixie) built from a pinned snapshot, with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
 
 [images.node-26]
 kind = "oci"
 parent = "debian"
-oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-oci-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 26 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
+oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 26 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
 
 [images.node-24]
 kind = "oci"
 parent = "debian"
-oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-oci-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 24 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
+oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 24 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
 
 [images.node-22]
 kind = "oci"
 parent = "debian"
-oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-oci-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 22 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
+oci = { cmd = ["node"], labels = { "org.opencontainers.image.source" = "https://github.com/foreverworks/debian-images", "org.opencontainers.image.title" = "node", "org.opencontainers.image.description" = "Node.js 22 (LTS) from nodejs.org on Debian 13 (trixie), with SBOM, provenance and test records", "org.opencontainers.image.licenses" = "MIT" } }
+
+[images.base]
+kind = "incus"
+parent = "core"
+packages = [
+    # The kind adds cloud-init, dbus, iproute2, netbase, systemd-resolved, systemd-sysv and udev.
+    # The userland Debian's own cloud image gives an instance, minus what nothing here uses (a DHCP client beside
+    # networkd, X11 helpers, eatmydata, gdisk, the gnupg agents and their localisations).
+    "adduser", "bash-completion", "curl", "dbus-user-session", "e2fsprogs", "fdisk", "gpg", "init", "iputils-ping",
+    "libnss-systemd", "libpam-systemd", "linux-sysctl-defaults", "locales", "login", "lsb-release", "media-types",
+    "mount", "netcat-openbsd", "openssh-client", "passwd", "polkitd", "procps", "psmisc", "sensible-utils", "sudo",
+    "vim-tiny", "whiptail",
+]
+files = "base/files"
+hooks = ["base/hooks/base.sh"]
+
+[images.runner]
+kind = "incus"
+parent = "base"
+packages = [
+    # What a GitHub Actions job expects to find. Base already has curl, sudo, openssh-client and the certificates.
+    "git", "jq", "yq", "gnupg", "gpgv", "tar", "unzip", "zip", "xz-utils", "zstd", "bc", "make", "rsync", "python3-venv",
+    # What GitHub's Actions runner loads, which the job's own registration downloads (docs/gaps.md says why it is not in the image).
+    "libicu76", "libkrb5-3", "libssl3t64", "zlib1g",
+]
+hooks = ["runner/hooks/runner.sh"]
+
+[images.stack]
+kind = "incus"
+parent = "base"
+packages = ["jq"]
+files = "stack/files"
+hooks = ["stack/hooks/stack.sh"]
 
 [checks]
 default = ["builtin"]

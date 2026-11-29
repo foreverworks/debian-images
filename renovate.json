@@ -36,11 +36,11 @@
   ],
   "customDatasources": {
     "debian-snapshot": {
-      "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/foreverworks/debian-oci-images/snapshot-feed/debian-snapshot.json",
+      "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/foreverworks/debian-images/snapshot-feed/debian-snapshot.json",
       "format": "json"
     },
     "debian-security-snapshot": {
-      "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/foreverworks/debian-oci-images/snapshot-feed/debian-security-snapshot.json",
+      "defaultRegistryUrlTemplate": "https://raw.githubusercontent.com/foreverworks/debian-images/snapshot-feed/debian-security-snapshot.json",
       "format": "json"
     }
   },

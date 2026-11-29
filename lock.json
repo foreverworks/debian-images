@@ -4,6 +4,21 @@
     "debian-security": "20261125T021308Z"
   },
   "inputs": {
+    "containerd": {
+      "apt": "containerd.io",
+      "datasource": "deb",
+      "depName": "containerd.io",
+      "module": "vendor-deb",
+      "registryUrl": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "sha256": "a23e96d1dda8900cc46b96d4f41c73222c3a706a6a593e98f6095a916662bf02",
+      "signed_by": "docker-keys",
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/containerd.io_{version_noepoch}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "2.4.2-4~debian.13~trixie"
+    },
     "debian-image-factory": {
       "datasource": "github-releases",
       "depName": "foreverworks/debian-image-factory",
@@ -12,6 +27,101 @@
       "sha256": "b196bc146484af3e123ea623dd8d7dc9e272f482d55ad037cd3c1c9de5b60a97",
       "url": "https://github.com/foreverworks/debian-image-factory/releases/download/v{version}/debian-image-factory-{version}.pyz",
       "version": "0.9.0"
+    },
+    "docker-buildx-plugin": {
+      "apt": "docker-buildx-plugin",
+      "datasource": "deb",
+      "depName": "docker-buildx-plugin",
+      "module": "vendor-deb",
+      "registryUrl": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "sha256": "23ce9f5e567db2c482c4d62d9e3816d6adc27776b1459905ecfef89bbee52008",
+      "signed_by": "docker-keys",
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/docker-buildx-plugin_{version_noepoch}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "0.39.1-1~debian.13~trixie"
+    },
+    "docker-ce": {
+      "apt": "docker-ce",
+      "datasource": "deb",
+      "depName": "docker-ce",
+      "module": "vendor-deb",
+      "registryUrl": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "sha256": "7feacda01e27df4ee0103556bb0c3ba563a564486a2a8732a2eda3b7efd3fe9d",
+      "signed_by": "docker-keys",
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/docker-ce_{version_noepoch}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "5:29.10.0-1~debian.13~trixie"
+    },
+    "docker-ce-cli": {
+      "apt": "docker-ce-cli",
+      "datasource": "deb",
+      "depName": "docker-ce-cli",
+      "module": "vendor-deb",
+      "registryUrl": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "sha256": "770c93d3ee9e5205bdcf421b9091e7a7542af5f309704b357e9553f3a882823a",
+      "signed_by": "docker-keys",
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/docker-ce-cli_{version_noepoch}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "5:29.10.0-1~debian.13~trixie"
+    },
+    "docker-compose-plugin": {
+      "apt": "docker-compose-plugin",
+      "datasource": "deb",
+      "depName": "docker-compose-plugin",
+      "module": "vendor-deb",
+      "registryUrl": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "sha256": "6c8608b64841dc00d0da20788ebdfbfe9bbc8fbad744a921781fbdf46af822f2",
+      "signed_by": "docker-keys",
+      "url": "https://download.docker.com/linux/debian/dists/trixie/pool/stable/amd64/docker-compose-plugin_{version_noepoch}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "5.8.0-1~debian.13~trixie"
+    },
+    "docker-keys": {
+      "description": "The key Docker signs its repository's InRelease with: builtin:deb checks the Docker .debs against it (signed_by). A trust root, moved by hand as a reviewed diff.",
+      "module": "vendor-deb",
+      "sha256": "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570",
+      "url": "https://download.docker.com/linux/debian/gpg",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "stable"
+    },
+    "gh": {
+      "apt": "gh",
+      "datasource": "deb",
+      "depName": "gh",
+      "module": "vendor-deb",
+      "registryUrl": "https://cli.github.com/packages?suite=stable&components=main&binaryArch=amd64",
+      "sha256": "d76d387b8fe7619b9b7bfdf40883fa2b38f6e80cf773a3f4b1fcd5e8070ab346",
+      "signed_by": "github-cli-keys",
+      "url": "https://cli.github.com/packages/pool/main/g/gh/gh_{version}_amd64.deb",
+      "used_by": [
+        "runner"
+      ],
+      "version": "2.106.0"
+    },
+    "github-cli-keys": {
+      "description": "The keyring GitHub's CLI repository signs its InRelease with: builtin:deb checks the gh .deb against it (signed_by). A trust root, moved by hand as a reviewed diff.",
+      "module": "vendor-deb",
+      "sha256": "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b",
+      "url": "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+      "used_by": [
+        "runner"
+      ],
+      "version": "stable"
     },
     "node-22": {
       "datasource": "node-version",
@@ -60,9 +170,49 @@
       "used_by": [
         "node-22",
         "node-24",
-        "node-26"
+        "node-26",
+        "runner"
       ],
       "version": "481637f813e912c4aa3622d7964ab426c97b8e8d"
+    },
+    "runner-node": {
+      "datasource": "node-version",
+      "depName": "node",
+      "module": "node",
+      "sha256": "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864",
+      "signed_by": "node-release-keys",
+      "sums_url": "https://nodejs.org/dist/v{version}/SHASUMS256.txt.asc",
+      "url": "https://nodejs.org/dist/v{version}/node-v{version}-linux-x64.tar.xz",
+      "used_by": [
+        "runner"
+      ],
+      "version": "26.13.1"
+    },
+    "tailscale": {
+      "apt": "tailscale",
+      "datasource": "deb",
+      "depName": "tailscale",
+      "module": "vendor-deb",
+      "registryUrl": "https://pkgs.tailscale.com/stable/debian?suite=trixie&components=main&binaryArch=amd64",
+      "sha256": "a41efd469875e27b4d8f313e07476f9bae459bafab305a3f2621ff5b5254a885",
+      "signed_by": "tailscale-keys",
+      "url": "https://pkgs.tailscale.com/stable/debian/pool/tailscale_{version}_amd64.deb",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "1.104.7"
+    },
+    "tailscale-keys": {
+      "description": "The keyring Tailscale signs its repository's InRelease with: builtin:deb checks the .deb against it (signed_by). A trust root, moved by hand as a reviewed diff.",
+      "module": "vendor-deb",
+      "sha256": "3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39",
+      "url": "https://pkgs.tailscale.com/stable/debian/trixie.noarmor.gpg",
+      "used_by": [
+        "runner",
+        "stack"
+      ],
+      "version": "trixie"
     }
   },
   "schema": 3

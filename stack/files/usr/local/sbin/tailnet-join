@@ -1,0 +1,41 @@
+#!/bin/bash
+# tailnet-join <hostname> <tag>[,<tag>...]: join the tailnet with the auth key at /run/tailnet/authkey, which
+# the instance's first boot puts there (/run is a tmpfs, so the key never reaches the disk). Prints the backend
+# state it ended in, and exits non-zero unless that is Running.
+set -uo pipefail
+[ $# -eq 2 ] || { echo "usage: tailnet-join <hostname> <tag>[,<tag>...]" >&2; exit 2; }
+hostname=$1 tags=$2
+authkey=/run/tailnet/authkey
+sock=/var/run/tailscale/tailscaled.sock
+
+# The key is a one-time secret: gone when this ends, however it ends.
+trap 'shred -u "$authkey" 2>/dev/null || rm -f "$authkey"' EXIT
+
+state() { tailscale status --json 2>/dev/null | jq -r '.BackendState // empty' 2>/dev/null; }
+
+# Already a node: an instance re-created over its kept /var/lib/tailscale.
+if [ "$(state)" = Running ]; then echo Running; exit 0; fi
+
+for _ in $(seq 1 60); do [ -S "$sock" ] && break; sleep 1; done
+[ -S "$sock" ] || { echo "tailscaled's socket $sock did not appear in 60 s" >&2; exit 1; }
+
+# A node with kept state is NoState or Starting for a few seconds after the daemon is up, and
+# becomes Running by itself; only NeedsLogin (or nothing) is a node that has to join.
+for _ in $(seq 1 15); do
+  case "$(state)" in
+    Running) echo Running; exit 0 ;;
+    NoState|Starting) sleep 1 ;;
+    *) break ;;
+  esac
+done
+
+if [ -s "$authkey" ]; then
+  tailscale up --auth-key=file:"$authkey" --hostname="$hostname" --advertise-tags="$tags" --timeout=90s \
+    || echo "tailscale up failed" >&2
+else
+  echo "no auth key at $authkey" >&2
+fi
+
+s=$(state)
+echo "${s:-unknown}"
+[ "$s" = Running ]

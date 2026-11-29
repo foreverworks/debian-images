@@ -8,6 +8,11 @@ what they were built from and what was tested.
 > that turn a new Debian snapshot or Node.js version into a release are in this repository and running,
 > but no update has gone through them yet (see [How updates arrive](#how-updates-arrive)).
 
+> **This repository succeeds `debian-oci-images`.** It builds the same `debian` and `node` images from the
+> same history (the tags `v0.1.0` and later are carried over) and adds Incus container images, so it is a
+> catalog of generic Debian images rather than of OCI images only. While it is private its workflows do not
+> run: every job is gated on the repository being public, until the switch from `debian-oci-images` is decided.
+
 ## Who it is for
 
 Use these images when you ship containers and want to know, and be able to prove to someone else,
@@ -160,7 +165,7 @@ other workflow, branch or fork does not verify.
 ```sh
 cosign verify ghcr.io/foreverworks/node@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/foreverworks/debian-oci-images/\.github/workflows/release\.yml@refs/tags/v[0-9]'
+  --certificate-identity-regexp '^https://github\.com/foreverworks/debian-(oci-)?images/\.github/workflows/release\.yml@refs/tags/v[0-9]'
 ```
 
 ### 2. The records
@@ -169,8 +174,8 @@ The factory that builds the images also checks them. Download its `.pyz`, check 
 checkout of this repository at the release tag (v0.1.0 here, and the factory is v0.6.3):
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/foreverworks/debian-oci-images
-cd debian-oci-images
+git clone --depth 1 --branch v0.1.0 https://github.com/foreverworks/debian-images
+cd debian-images
 base=https://github.com/foreverworks/debian-image-factory/releases/download/v0.6.3
 curl -fsSLO $base/debian-image-factory-0.6.3.pyz
 curl -fsSLO $base/debian-image-factory-0.6.3.pyz.sigstore.json
@@ -293,8 +298,8 @@ You need Docker, Python 3.13 or newer, `apt`, `gpgv`, Debian's archive keyring (
 with no network, using Debian's own tools from a pinned snapshot.
 
 ```sh
-git clone https://github.com/foreverworks/debian-oci-images
-cd debian-oci-images
+git clone https://github.com/foreverworks/debian-images
+cd debian-images
 scripts/factory install                 # downloads the pinned factory and checks its sha256
 scripts/factory plan --out plan.json    # which images need building: on a first run, all five (core, debian, node-22, -24, -26)
 scripts/factory fetch plan.json         # downloads and verifies every input
@@ -315,12 +320,30 @@ root on the host. Build on a machine, or a CI runner, that you do not mind runni
 actionlint if installed, and a lock check). It needs `shellcheck` and `mypy`, which
 `requirements-dev.txt` pins for `pip install --require-hashes`.
 
+## Incus images: base, runner and stack
+
+Three more images are built from the same Debian snapshots, as Incus container images (a metadata tarball and a
+`rootfs.squashfs`, with the factory's records), not as OCI images. None is published yet.
+
+| Image | Built on | What it adds |
+|---|---|---|
+| `base` | `core` | cloud-init with the factory's NoCloud templates, and the userland of Debian's own cloud image. No default account (`users: []`), a 200 MB journal cap, UTC, and `/tmp` on disk instead of a tmpfs (`tmp.mount` is masked: a file in a tmpfs is memory charged to whoever wrote it). |
+| `runner` | `base` | What a GitHub Actions job expects: git, jq, yq, unzip, make and the like; Docker Engine, Buildx and Compose from Docker's repository; GitHub's CLI; the Tailscale client (its daemon masked); Node.js 26 from nodejs.org; and a `runner` account with passwordless sudo and the libraries GitHub's Actions runner loads. The Actions runner itself is not in the image yet ([docs/gaps.md](docs/gaps.md)). |
+| `stack` | `base` | Docker Engine, Compose and Tailscale, both daemons enabled, a capped json-file log and `live-restore` in `/etc/docker/daemon.json`, and `tailnet-join`, which joins a Tailscale network with the auth key an instance's first boot puts at `/run/tailnet/authkey`. |
+
+Docker's, GitHub's and Tailscale's `.deb` files are `builtin:deb` entries of `lock.json`: each is checked against
+the vendor's signed `InRelease` with the vendor's keyring, and the keyring is itself a lock entry with a
+checksum. The vendors' repositories are never added to an image's apt sources.
+
+What the factory cannot build yet, and what this repository does not do yet, is in [docs/gaps.md](docs/gaps.md).
+
 ## What is in this repository
 
 | File | Role |
 |---|---|
 | `factory.toml` | The images: kinds, parents, start command, labels. No versions. |
-| `lock.json` | Every version and checksum: the two Debian snapshots, the factory, each Node.js tarball, the release keyring. |
+| `base/`, `runner/`, `stack/` | The files and hook scripts the Incus images carry. |
+| `lock.json` | Every version and checksum: the two Debian snapshots, the factory, each Node.js tarball, the release keyring, the vendor `.deb` files and their keyrings. |
 | `builder.ref` | The builder image, by digest. |
 | `scripts/` | Small glue around the factory, and the checks that keep this repository honest. |
 | `.github/workflows/` | CI, the nightly plan, the snapshot check, the automatic release and the release itself. |
@@ -332,7 +355,7 @@ the package sets, the identities and the records. This repository only says whic
 
 ## Questions and problems
 
-Ask or report a bug in [the issues](https://github.com/foreverworks/debian-oci-images/issues). Report a
+Ask or report a bug in [the issues](https://github.com/foreverworks/debian-images/issues). Report a
 vulnerability privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License

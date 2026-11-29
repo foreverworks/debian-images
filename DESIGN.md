@@ -283,7 +283,7 @@ git init --initial-branch=snapshot-feed seed && cd seed
 printf '{"releases": [{"version": "%s"}]}\n' "$DEBIAN_ID" > debian-snapshot.json
 printf '{"releases": [{"version": "%s"}]}\n' "$SECURITY_ID" > debian-security-snapshot.json
 git add . && git commit -m "Debian snapshots $DEBIAN_ID and $SECURITY_ID"
-git push --force https://github.com/foreverworks/debian-oci-images snapshot-feed
+git push --force https://github.com/foreverworks/debian-images snapshot-feed
 ```
 
 `DEBIAN_ID` and `SECURITY_ID` are the two values of `debian_snapshots` in the lock at that moment.
