@@ -26,7 +26,7 @@ concurrency:
 jobs:
   tag:
     name: tag the next version and start the release
-    if: github.ref == 'refs/heads/main'
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:

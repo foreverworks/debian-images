@@ -15,6 +15,7 @@ jobs:
     permissions:
       contents: write # the checksum commit, on Renovate's branch only
       actions: write # dispatches ci.yml on that branch
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:

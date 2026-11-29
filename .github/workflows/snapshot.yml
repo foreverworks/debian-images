@@ -78,6 +78,7 @@ jobs:
   # What started this run, read once for every job, Node.js dispatches included.
   trigger:
     name: read what started this run
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
@@ -158,8 +159,9 @@ jobs:
     # A Node.js release changes no Debian snapshot, so it has nothing to plan (ask-renovate handles it).
     # A release that failed or was cancelled published nothing new, so it starts no plan either.
     if: >-
+      ${{ !github.event.repository.private &&
       needs.trigger.outputs.source != 'node' &&
-      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 25 # a failing plan is retried for 10 minutes, then the last try itself
     outputs:
@@ -234,7 +236,7 @@ jobs:
   feed:
     name: write the snapshots for Renovate
     needs: plan
-    if: needs.plan.outputs.changed == 'true'
+    if: ${{ !github.event.repository.private && needs.plan.outputs.changed == 'true' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -286,7 +288,7 @@ jobs:
   ask-renovate:
     name: ask Renovate to run now
     needs: [trigger, plan, feed]
-    if: "!cancelled() && (needs.feed.result == 'success' || needs.trigger.outputs.source == 'node')"
+    if: ${{ !github.event.repository.private && !cancelled() && (needs.feed.result == 'success' || needs.trigger.outputs.source == 'node') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:

@@ -27,6 +27,7 @@ env:
 jobs:
   static:
     name: static checks
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -65,6 +66,7 @@ jobs:
 
   images:
     name: build and test every image
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:

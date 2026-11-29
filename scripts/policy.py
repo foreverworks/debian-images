@@ -5,8 +5,9 @@ Usage: policy.py [ROOT]     (ROOT defaults to the current directory)
 
 Rules:
 - every `uses:` of a workflow or action is `owner/repo[/path]@<40 hex> # v<version>`, or a local ./ path;
-- every `runs-on:` is exactly ubuntu-26.04, and nothing mentions self-hosted or
-  github.event.repository.private;
+- every `runs-on:` is exactly ubuntu-26.04, and nothing mentions self-hosted;
+- every job of a workflow has an `if:` that carries `!github.event.repository.private`, so nothing runs
+  while the repository is private (drop this rule together with the gates when it goes public);
 - no `${{` expression inside a `run:` (pass values through env: instead);
 - builder.ref names the tag v<lock's factory version> and a sha256 digest;
 - every node-<N> image of factory.toml has a lock entry node-<N> of Node.js N, used by that image only;
@@ -35,7 +36,8 @@ RUNS_ON_RE = re.compile(r"""^\s*(?:-\s+)?runs-on:\s*(['"]?)([^'"#\s]*)\1\s*(?:#.
 RUN_KEY_RE = re.compile(r"^(?P<lead>\s*(?:-\s+)?)run:\s*(?P<value>.*?)\s*$")
 BLOCK_SCALAR_RE = re.compile(r"^[|>][-+0-9]*\s*(?:#.*)?$")
 RUNNER = "ubuntu-26.04"
-FORBIDDEN = ("self-hosted", "github.event.repository.private")
+FORBIDDEN = ("self-hosted",)
+PRIVATE_GATE = "!github.event.repository.private"
 BUILDER_REF_RE = re.compile(r"^(?P<repo>[^@\s]+):(?P<tag>[^:@/\s]+)@sha256:(?P<hex>[0-9a-f]{64})$")
 
 
@@ -76,6 +78,39 @@ def check_write_permissions(name: str, text: str) -> list[str]:
             problems.append(
                 f"{name}:{number}: {write.group('scope')}: write in {where}: only the jobs listed in WRITERS may write, and only these scopes"
             )
+    return problems
+
+
+def check_private_gate(name: str, text: str) -> list[str]:
+    """A job of a workflow whose `if:` does not carry PRIVATE_GATE. The `if:` may continue on the lines
+    indented deeper than its key (a folded block)."""
+    problems: list[str] = []
+    lines = text.splitlines()
+    in_jobs = False
+    jobs: list[tuple[str, int, list[str]]] = []  # (job, line number, its lines)
+    for number, line in enumerate(lines, start=1):
+        if line and not line.startswith((" ", "#")):
+            in_jobs = line.rstrip() == "jobs:"
+            continue
+        found = JOB_RE.match(line) if in_jobs else None
+        if found:
+            jobs.append((found.group("job"), number, []))
+        elif jobs:
+            jobs[-1][2].append(line)
+    for job, number, body in jobs:
+        gated = False
+        for index, line in enumerate(body):
+            if not line.startswith("    if:"):
+                continue
+            expression = [line]
+            for follow in body[index + 1 :]:
+                if follow.strip() and _indent(follow) <= 4:
+                    break
+                expression.append(follow)
+            gated = PRIVATE_GATE in "\n".join(expression)
+            break
+        if not gated:
+            problems.append(f"{name}:{number}: job {job} has no `if:` carrying {PRIVATE_GATE}")
     return problems
 
 
@@ -178,7 +213,11 @@ def workflow_files(root: Path) -> list[Path]:
 def check_repository(root: Path) -> list[str]:
     problems: list[str] = []
     for path in workflow_files(root):
-        problems += check_workflow(str(path.relative_to(root)), path.read_text(encoding="utf-8"))
+        name = str(path.relative_to(root))
+        text = path.read_text(encoding="utf-8")
+        problems += check_workflow(name, text)
+        if path.parent.name == "workflows":
+            problems += check_private_gate(name, text)
     try:
         lock = lockpin.load_lock(root / "lock.json")
         definition = images.load_definition(root / "factory.toml")

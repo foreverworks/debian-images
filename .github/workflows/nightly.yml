@@ -27,6 +27,7 @@ env:
 jobs:
   nightly:
     name: plan at the newest snapshot, build what changed
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:

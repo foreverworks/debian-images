@@ -15,6 +15,7 @@ name: ci
 on: [push]
 jobs:
   static:
+    if: ${{{{ !github.event.repository.private }}}}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@{SHA} # v6.0.1
@@ -92,7 +93,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_forbidden_words(self) -> None:
         self.assertEqual(len(self.problems("    runs-on: self-hosted\n")), 2)
-        self.assertEqual(len(self.problems("    if: github.event.repository.private\n")), 1)
+        self.assertEqual(self.problems("    if: ${{ !github.event.repository.private }}\n"), [])
 
     def test_expression_in_run_block(self) -> None:
         text = "      - run: |\n          echo ${{ github.ref }}\n          ls\n"
@@ -113,6 +114,36 @@ class WorkflowTests(unittest.TestCase):
     def test_forbidden_word_inside_run_block(self) -> None:
         self.assertEqual(len(self.problems("    run: |\n      echo self-hosted\n")), 1)
 
+
+
+class PrivateGateTests(unittest.TestCase):
+    def problems(self, text: str) -> list[str]:
+        return policy.check_private_gate("w.yml", text)
+
+    def test_every_job_gated(self) -> None:
+        text = (
+            "jobs:\n  a:\n    if: ${{ !github.event.repository.private }}\n    runs-on: ubuntu-26.04\n"
+            "  b:\n    needs: a\n    if: >-\n      ${{ !github.event.repository.private &&\n      x }}\n    runs-on: ubuntu-26.04\n"
+        )
+        self.assertEqual(self.problems(text), [])
+
+    def test_a_job_without_an_if(self) -> None:
+        text = "jobs:\n  a:\n    runs-on: ubuntu-26.04\n"
+        self.assertEqual(self.problems(text), ["w.yml:2: job a has no `if:` carrying !github.event.repository.private"])
+
+    def test_an_if_without_the_gate(self) -> None:
+        text = "jobs:\n  a:\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-26.04\n"
+        self.assertEqual(len(self.problems(text)), 1)
+
+    def test_the_gate_of_another_job_does_not_count(self) -> None:
+        text = (
+            "jobs:\n  a:\n    if: ${{ !github.event.repository.private }}\n    runs-on: ubuntu-26.04\n"
+            "  b:\n    runs-on: ubuntu-26.04\n"
+        )
+        self.assertEqual(len(self.problems(text)), 1)
+
+    def test_a_file_without_jobs(self) -> None:
+        self.assertEqual(self.problems("name: x\non: push\n"), [])
 
 
 class WritePermissionTests(unittest.TestCase):
