@@ -56,7 +56,7 @@
         "runner",
         "stack"
       ],
-      "version": "5:29.10.0-1~debian.13~trixie"
+      "version": "5:29.10.1-1~debian.13~trixie"
     },
     "docker-ce-cli": {
       "apt": "docker-ce-cli",
