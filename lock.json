@@ -160,7 +160,7 @@
       "used_by": [
         "node-26"
       ],
-      "version": "26.14.0"
+      "version": "26.15.0"
     },
     "node-release-keys": {
       "description": "The Node.js release keyring that signs SHASUMS256.txt.asc, which fetch verifies every Node.js tarball against (signed_by). A trust root: moved by hand, as a reviewed diff, so no Renovate datasource.",
@@ -186,7 +186,7 @@
       "used_by": [
         "runner"
       ],
-      "version": "26.14.0"
+      "version": "26.15.0"
     },
     "tailscale": {
       "apt": "tailscale",
