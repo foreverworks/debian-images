@@ -71,7 +71,7 @@
         "runner",
         "stack"
       ],
-      "version": "5:29.10.1-1~debian.13~trixie"
+      "version": "5:29.10.2-1~debian.13~trixie"
     },
     "docker-compose-plugin": {
       "apt": "docker-compose-plugin",
