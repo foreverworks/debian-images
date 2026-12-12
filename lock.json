@@ -201,7 +201,7 @@
         "runner",
         "stack"
       ],
-      "version": "1.106.4"
+      "version": "1.106.5"
     },
     "tailscale-keys": {
       "description": "The keyring Tailscale signs its repository's InRelease with: builtin:deb checks the .deb against it (signed_by). A trust root, moved by hand as a reviewed diff.",
