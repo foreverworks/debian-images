@@ -111,7 +111,7 @@
       "used_by": [
         "runner"
       ],
-      "version": "2.106.1"
+      "version": "2.107.0"
     },
     "github-cli-keys": {
       "description": "The keyring GitHub's CLI repository signs its InRelease with: builtin:deb checks the gh .deb against it (signed_by). A trust root, moved by hand as a reviewed diff.",
