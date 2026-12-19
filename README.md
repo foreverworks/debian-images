@@ -232,9 +232,9 @@ Two limits are worth knowing:
   registry's authentication protects the records. The records of the files of a release (core, the Incus
   images, the installer and the OS root) are signed, and so is `images.json`
   ([DESIGN.md, section 7](DESIGN.md#7-signing-and-records)).
-- **The same bytes are not promised.** The same lock gives the same package set, and the factory's builds are
-  deterministic, but nobody promises that a build on your machine gives the published digest. The identity tag
-  says "same inputs", and the digest says "these bytes".
+- **The same bytes are not promised.** The same lock gives the same package set, and some images come out with the same
+  digest every time, but not all: the ZFS module of the layer 0 images, for one, is signed with a key made for that
+  build and then deleted. The identity says "same inputs", and the digest says "these bytes".
 
 SLSA Build L1 means the provenance exists and says what the build used. Build L2 needs a build platform
 that generates and signs the provenance on its own, and L3 needs a hardened, isolated platform. The

@@ -32,8 +32,9 @@ Non-goals:
   carries an interim glue script that is marked as such and removed when the factory catches up.
 - **No images for Node.js lines before they reach LTS** (the Current phase), no application images and no variants (slim,
   alpine, with build tools). Every image has to be worth auditing, and each one costs a nightly build.
-- **No promise that you get the same bytes.** The factory's builds are deterministic, and the release depends on it
-  for `core` (section 6), but nobody promises that a build on another machine gives the published digest.
+- **No promise that you get the same bytes.** Two builds of `core` and of the OCI images give the same digest, and the
+  release depends on it for `core` (section 6). Others differ from build to build: dkms, for one, signs the ZFS module
+  of the layer 0 images with a key it makes for that build, which the hooks delete.
 - **No own signing keys.** Signing is keyless, through the workflow's OIDC identity.
 
 ## 2. Images and why these
@@ -314,7 +315,7 @@ JSON list a workflow matrix reads, and `images.py family NAME` the images to bui
 | `layer0` | `installer`, `os` | the runner's `/dev/kvm` and the factory's VM image (`vm.ref`) | `installer-boot`, `os-boot` and the `two-clones` of these kinds, in QEMU with KVM |
 
 A family's images are those of its kinds plus their ancestors, which belong to another family: `core` is built
-in every family. The factory's bytes are reproducible, so each family builds the same `core`, and only the docker
+in every family. Two builds of `core` give the same bytes, so each family builds the same one, and only the docker
 family's is published. A check that cannot run is never a pass (factory DESIGN 9.2), so a family without its host
 would leave its images candidates: each family's job is what makes the host exist.
 

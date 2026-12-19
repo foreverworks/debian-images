@@ -7,7 +7,7 @@
 #   incus    incus: the runner itself is the Incus host, so the factory's incus-boot and two-clones checks run
 #   layer0   installer and os: QEMU in the factory's VM image, with /dev/kvm, boots each one
 #
-# Every family builds core, which each of the others derives from: the factory's bytes are reproducible, and
+# Every family builds core, which each of the others derives from: two builds of core give the same bytes, and
 # only the docker family's core is published (scripts/release). The output is work/out; the caller checks the
 # repository out first and, in the release, uploads work/out as the artifact of the family.
 name: build, test and verify a family

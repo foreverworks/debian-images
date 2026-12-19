@@ -407,7 +407,7 @@ def read_artifacts(out: Path, definition: Mapping[str, object]) -> list[Artifact
 
 def placements(outs: Sequence[Path], definition: Mapping[str, object]) -> list[Placement]:
     """Where each image is published from: the first of OUTS that holds it. An image several hold (core, which
-    every family builds) must have one digest in all of them: the factory's bytes are reproducible, and a
+    every family builds) must have one digest in all of them: two builds of core give the same bytes, and a
     child built on another core than the published one would name a parent nobody can fetch."""
     first: dict[str, Placement] = {}
     for out in outs:
