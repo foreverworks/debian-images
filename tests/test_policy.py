@@ -248,6 +248,14 @@ class BuilderRefTests(unittest.TestCase):
     def test_no_factory_in_lock(self) -> None:
         self.assertEqual(len(policy.check_builder_ref(self.REF, {"inputs": {}})), 1)
 
+    def test_the_vm_ref_is_held_to_the_same_rule_and_named_in_the_problem(self) -> None:
+        vm = "ghcr.io/example/vm:v0.6.3@sha256:" + "d" * 64
+        self.assertEqual(policy.check_vm_ref(vm + "\n", lock()), [])
+        problems = policy.check_vm_ref(vm.replace("v0.6.3", "v0.9.0"), lock())
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("vm.ref tag v0.9.0 is not v0.6.3"), problems)
+        self.assertEqual(len(policy.check_vm_ref("ghcr.io/example/vm:v0.6.3", lock())), 1)
+
 
 class DefinitionTests(unittest.TestCase):
     def problems(self, definition: str, the_lock: dict[str, object]) -> list[str]:
@@ -279,6 +287,13 @@ class DefinitionTests(unittest.TestCase):
     def test_no_images(self) -> None:
         self.assertEqual(len(self.problems("schema = 1\n", lock())), 1)
 
+    def test_every_kind_has_a_family(self) -> None:
+        extra = '[images.kit]\nkind = "installer"\nparent = "core"\n[images.root]\nkind = "os"\nparent = "core"\n[images.box]\nkind = "incus"\nparent = "core"\n'
+        self.assertEqual(self.problems(DEFINITION + extra, lock()), [])
+        problems = self.problems(DEFINITION + '[images.odd]\nkind = "tarball"\n', lock())
+        self.assertEqual(len(problems), 1)
+        self.assertIn("unknown image kind tarball", problems[0])
+
 
 class RepositoryTests(unittest.TestCase):
     def quiet_main(self, directory: str) -> int:
@@ -291,6 +306,7 @@ class RepositoryTests(unittest.TestCase):
         (root / "lock.json").write_text(json.dumps(lock()), encoding="utf-8")
         (root / "factory.toml").write_text(DEFINITION, encoding="utf-8")
         (root / "builder.ref").write_text("ghcr.io/example/builder:v0.6.3@sha256:" + "c" * 64 + "\n", encoding="utf-8")
+        (root / "vm.ref").write_text("ghcr.io/example/vm:v0.6.3@sha256:" + "d" * 64 + "\n", encoding="utf-8")
 
     def test_good_repository(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -306,6 +322,15 @@ class RepositoryTests(unittest.TestCase):
             problems = policy.check_repository(root)
             self.assertEqual(len(problems), 3, problems)
             self.assertEqual(self.quiet_main(directory), 1)
+
+    def test_a_vm_ref_for_another_factory_version_is_a_problem(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.build(root, GOOD_WORKFLOW)
+            (root / "vm.ref").write_text("ghcr.io/example/vm:v0.6.1@sha256:" + "d" * 64 + "\n", encoding="utf-8")
+            problems = policy.check_repository(root)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("vm.ref", problems[0])
 
     def test_missing_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

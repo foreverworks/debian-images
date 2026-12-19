@@ -1,29 +1,47 @@
 #!/bin/sh
-# Publish a tested build output: every OCI image to its repository, then verify each pushed image
-# against its records, publish and verify the core tarball on a GitHub release, sign each image digest
-# and move its tags. Tags move one image at a time, last: a failure before that loop moves none, and a
-# re-run after a failure inside it completes the set.
+# Publish the tested build outputs of every family: the OCI images to their repositories, then core, the Incus
+# images, the installer kit and the OS root to the tag's GitHub release; verify each from where it now is; sign each
+# image digest; upload images.json, signed, as the last assets of the release; and move the tags. Tags move one
+# image at a time, last: a failure before that loop moves none, and a re-run after a failure inside it completes the
+# set.
 #
-#   scripts/release OUT REGISTRY
+#   scripts/release REGISTRY OUT...
 #
-# OUT is the directory `build` and `test` wrote (plan.json, the artifacts, their records). REGISTRY is
-# where the repositories live, ghcr.io/foreverworks in the release workflow. Nothing moves a tag until
-# every image is published and has verified, so a failure leaves the tags where they were.
+# Each OUT is the directory `build` and `test` wrote for one family (plan.json, the artifacts, their records), the
+# release workflow's artifact images-<family>. REGISTRY is where the OCI repositories live, ghcr.io/foreverworks in
+# the release workflow. core is built in every family, and goes out once, from the first OUT that holds it: give the
+# docker family first. A copy of it with other bytes in a later OUT stops the release (scripts/images.py
+# placements).
 #
-# The repositories and the images are independent of each other, so publishing, verifying and signing
-# each run side by side. Only the tags move one at a time, as above.
+# The order, each step finished for every image before the next starts:
+#   1. publish the OCI images, side by side, and verify each from the registry, with every required check;
+#   2. publish the file images to RELEASE, with signed records when SIGN is keyless, and verify each again from the
+#      release (--pull), signature included when signed;
+#   3. sign each OCI image's digest;
+#   4. upload images.json and its Sigstore bundle images.json.sigstore.json. They are the last assets, so a release
+#      that has them is complete (the bundle goes first, so images.json never lacks it);
+#   5. move the tags.
+# Nothing moves a tag until every image is published and has verified, so a failure leaves the tags where they were.
+# Every step can be run again: what is already there is left alone, and a release whose images.json is there and
+# the same is left as it is (a different one stops the run).
+#
+# An installer in two stages whose `remote` is this repository also gets its stage 2 on a release of its own, named
+# stage2-<16 hex> (written by the factory's publish, not listed here). Those are no versions: nothing here, and
+# no workflow, takes one for the newest release.
 #
 # Environment:
-#   SIGN      keyless: cosign signs each image digest with the workflow's identity; none: no signature
-#             (local runs against a test registry). Default keyless.
-#   RELEASE   a github-release://OWNER/REPO@TAG target for the core tarball and its records, or empty.
+#   SIGN      keyless: cosign signs each image digest, the records of the file images and images.json with the
+#             workflow's identity; none: no signature (local runs against a test registry). Default keyless.
+#   RELEASE   a github-release://OWNER/REPO@TAG target for the file images and images.json, or empty to publish
+#             the OCI images only (a local run against a test registry).
 #   PLAIN_HTTP  1 for a registry on 127.0.0.1 without TLS (oras needs to be told; the factory knows).
 #   LOCK, DEFINITION  default lock.json and factory.toml.
+#   GITHUB_TOKEN  for the factory and `gh`, with contents: write on the repository, when RELEASE is set.
 set -eu
 
-[ "$#" -eq 2 ] || { echo "usage: scripts/release OUT REGISTRY" >&2; exit 2; }
-out=$1
-registry=$2
+[ "$#" -ge 2 ] || { echo "usage: scripts/release REGISTRY OUT..." >&2; exit 2; }
+registry=$1
+shift
 here=$(dirname "$0")
 # shellcheck source=scripts/jobs.sh
 . "$here/jobs.sh"
@@ -36,68 +54,150 @@ case "$sign" in
 esac
 oras_flags=""
 [ "${PLAIN_HTTP:-0}" != 1 ] || oras_flags="--plain-http"
+issuer=https://token.actions.githubusercontent.com
 
-[ -f "$out/plan.json" ] || { echo "release: $out/plan.json is missing: run build and test first" >&2; exit 1; }
+release_repo=""
+release_tag=""
+signer=""
+if [ -n "${RELEASE:-}" ]; then
+  case "$RELEASE" in
+    github-release://*/*@*) ;;
+    *) echo "release: RELEASE is github-release://OWNER/REPO@TAG, not '$RELEASE'" >&2; exit 2 ;;
+  esac
+  target=${RELEASE#github-release://}
+  release_repo=${target%@*}
+  release_tag=${target##*@}
+  # The identity every signature made for this release carries: this workflow, at the tag.
+  signer="https://github.com/$release_repo/.github/workflows/release.yml@refs/tags/$release_tag"
+fi
+
+for out in "$@"; do
+  [ -f "$out/plan.json" ] || { echo "release: $out/plan.json is missing: run build and test first" >&2; exit 1; }
+done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/jobs"
-python3 "$here/images.py" layouts "$out" > "$work/layouts"
-[ -s "$work/layouts" ] || { echo "release: $out holds no OCI images" >&2; exit 1; }
-python3 "$here/images.py" repositories "$out" > "$work/repositories"
+# Where each image is published from, once: `<out> <destination> <image>...` per directory and destination, and one
+# line per image with what a verify names it by.
+python3 "$here/images.py" publish-plan --definition "$definition" "$@" > "$work/groups"
+python3 "$here/images.py" placements --definition "$definition" "$@" > "$work/placed"
+[ -s "$work/placed" ] || { echo "release: the output directories hold no images" >&2; exit 1; }
+if ! grep -q ' release ' "$work/groups"; then
+  echo "release: the output directories hold no core tarball, Incus image, installer or OS root" >&2
+  exit 1
+fi
 
-# One `publish --image ... --to` per repository: debian goes to .../debian and every node-<N> to .../node,
+# 1. One `publish --image ... --to` per repository: debian goes to .../debian and every node-<N> to .../node,
 # which the factory's `{image}` template cannot say (it names one repository per image).
 publish_repository() {
-  repository=$1
-  shift
+  out=$1
+  repository=$2
+  shift 2
   selected=""
   for image in "$@"; do selected="$selected --image $image"; done
   # shellcheck disable=SC2086 # one --image NAME pair per image; the names have no spaces
   "$here/factory" publish "$out" $selected --to "oci://$registry/$repository"
 }
 jobs_begin "$work/jobs"
-while read -r repository names; do
-  # shellcheck disable=SC2086 # one argument per image name
-  job "publish-$repository" publish_repository "$repository" $names
-done < "$work/repositories"
+count=0
+while read -r out destination names; do
+  case "$destination" in
+    oci:*)
+      count=$((count + 1))
+      repository=${destination#oci:}
+      # shellcheck disable=SC2086 # one argument per image name
+      job "publish-$repository-$count" publish_repository "$out" "$repository" $names
+      ;;
+  esac
+done < "$work/groups"
 jobs_settle || { echo "release: publishing failed, no tag moved" >&2; exit 1; }
 
-# Every image as the registry now holds it must verify against its records, with every check the
-# definition requires passing, before anything is signed or tagged.
+# Every OCI image as the registry now holds it must verify against its records, with every check the definition
+# requires passing, before anything is signed or tagged.
 verify_image() {
   "$here/factory" verify "oci://$registry/$1@$2" --pull --require-checks --lock "$lock" --definition "$definition"
 }
 jobs_begin "$work/jobs"
-while read -r image digest _layout _records; do
-  repository=$(python3 "$here/images.py" repository "$image" < /dev/null)
-  job "verify-$image" verify_image "$repository" "$digest"
-done < "$work/layouts"
+while read -r _out destination image _kind digest _name; do
+  case "$destination" in
+    oci:*) job "verify-$image" verify_image "${destination#oci:}" "$digest" ;;
+  esac
+done < "$work/placed"
 jobs_settle || { echo "release: verification failed, no tag moved" >&2; exit 1; }
 
-# The core tarball goes to the GitHub release only once every image has verified, and is verified again
-# as the release now holds it.
-if [ -n "${RELEASE:-}" ]; then
-  "$here/factory" publish "$out" --to "$RELEASE"
-  for core in "$out"/core-*.tar.gz; do
-    [ -f "$core" ] || { echo "release: $out holds no core tarball for $RELEASE" >&2; exit 1; }
-    "$here/factory" verify "$RELEASE" --pull --artifact "$(basename "$core")" --require-checks \
-      --lock "$lock" --definition "$definition"
-  done
+# 2. The file images go to the GitHub release only once every OCI image has verified. One publish at a time:
+# publishers to one release must not run at the same moment (the factory merges the records asset in place).
+# Each is verified again as the release now holds it, by its digest, so the bytes checked are the bytes built.
+if [ -n "$release_repo" ]; then
+  if [ "$sign" = keyless ]; then sign_flags="--sign keyless"; else sign_flags="--sign none"; fi
+  while read -r out destination names; do
+    [ "$destination" = release ] || continue
+    selected=""
+    for image in $names; do selected="$selected --image $image"; done
+    # shellcheck disable=SC2086 # one --image NAME pair per image and one --sign pair; the names have no spaces
+    "$here/factory" publish "$out" $selected --to "$RELEASE" $sign_flags < /dev/null
+  done < "$work/groups"
+
+  verify_file() {
+    if [ "$sign" = keyless ]; then
+      "$here/factory" verify "$RELEASE" --pull --artifact "$1" --require-checks --lock "$lock" --definition "$definition" \
+        --require-signature --certificate-identity "$signer" --certificate-oidc-issuer "$issuer"
+    else
+      "$here/factory" verify "$RELEASE" --pull --artifact "$1" --require-checks --lock "$lock" --definition "$definition"
+    fi
+  }
+  jobs_begin "$work/jobs"
+  while read -r _out destination image _kind digest _name; do
+    [ "$destination" = release ] || continue
+    job "verify-$image" verify_file "$digest"
+  done < "$work/placed"
+  jobs_settle || { echo "release: verification of the release's files failed, no tag moved" >&2; exit 1; }
+else
+  echo "release: RELEASE is empty, so the file images stay unpublished"
 fi
 
+# 3. Each OCI image's digest, signed.
 if [ "$sign" = keyless ]; then
   jobs_begin "$work/jobs"
-  while read -r image digest _layout _records; do
-    repository=$(python3 "$here/images.py" repository "$image" < /dev/null)
-    job "sign-$image" cosign sign --yes "$registry/$repository@$digest"
-  done < "$work/layouts"
+  while read -r _out destination image _kind digest _name; do
+    case "$destination" in
+      oci:*) job "sign-$image" cosign sign --yes "$registry/${destination#oci:}@$digest" ;;
+    esac
+  done < "$work/placed"
   jobs_settle || { echo "release: signing failed, no tag moved" >&2; exit 1; }
 fi
 
-while read -r image digest _layout _records; do
-  repository=$(python3 "$here/images.py" repository "$image" < /dev/null)
+# 4. images.json, the release's index of everything in it, and its signature: the last assets.
+if [ -n "$release_repo" ]; then
+  python3 "$here/images.py" index --tag "$release_tag" --lock "$lock" --definition "$definition" \
+    --registry "$registry" "$@" > "$work/images.json"
+  mkdir "$work/held"
+  if gh release download "$release_tag" --repo "$release_repo" --pattern images.json --dir "$work/held" > /dev/null 2>&1; then
+    cmp -s "$work/held/images.json" "$work/images.json" ||
+      { echo "release: $release_tag already holds an images.json that differs from this build's: nothing was overwritten" >&2; exit 1; }
+    echo "release: images.json is already on $release_tag"
+  else
+    if [ "$sign" = keyless ]; then
+      cosign sign-blob --yes --bundle "$work/images.json.sigstore.json" "$work/images.json" > /dev/null
+      cosign verify-blob --bundle "$work/images.json.sigstore.json" --certificate-identity "$signer" \
+        --certificate-oidc-issuer "$issuer" "$work/images.json" > /dev/null 2>&1 ||
+        { echo "release: the signature of images.json does not verify for $signer" >&2; exit 1; }
+      gh release upload "$release_tag" "$work/images.json.sigstore.json" --repo "$release_repo" --clobber
+    fi
+    gh release upload "$release_tag" "$work/images.json" --repo "$release_repo" --clobber
+    echo "release: images.json is on $release_tag, the release is complete"
+  fi
+fi
+
+# 5. The tags, one image at a time.
+while read -r _out destination image _kind digest _name; do
+  case "$destination" in
+    oci:*) ;;
+    *) continue ;;
+  esac
+  repository=${destination#oci:}
   python3 "$here/images.py" tags "$image" --lock "$lock" --definition "$definition" < /dev/null > "$work/tags"
   # shellcheck disable=SC2046,SC2086 # one argument per tag; oras_flags is empty or one flag
   oras tag $oras_flags "$registry/$repository@$digest" $(cat "$work/tags") < /dev/null
   echo "$registry/$repository@$digest: $(tr '\n' ' ' < "$work/tags")"
-done < "$work/layouts"
+done < "$work/placed"

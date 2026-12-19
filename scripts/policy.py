@@ -9,7 +9,10 @@ Rules:
 - every job of a workflow has an `if:` that carries `!github.event.repository.private`, so nothing runs
   while the repository is private (drop this rule together with the gates when it goes public);
 - no `${{` expression inside a `run:` (pass values through env: instead);
-- builder.ref names the tag v<lock's factory version> and a sha256 digest;
+- builder.ref and vm.ref (the boot checks' VM image) each name the tag v<lock's factory version> and a
+  sha256 digest;
+- every image of factory.toml has a kind that belongs to a family (images.py FAMILY_OF_KIND), so a workflow
+  can build and test it;
 - every node-<N> image of factory.toml has a lock entry node-<N> of Node.js N, used by that image only;
 - every oci image of factory.toml has a repository to be published to;
 - the lock pins a snapshot for each Debian archive (debian and debian-security), in the snapshot ID format.
@@ -150,19 +153,30 @@ def check_workflow(name: str, text: str) -> list[str]:
     return problems
 
 
-def check_builder_ref(text: str, lock: Mapping[str, object]) -> list[str]:
-    """builder.ref has the factory's version as its tag and a sha256 digest."""
+def check_pinned_ref(name: str, text: str, lock: Mapping[str, object]) -> list[str]:
+    """A file that pins an image the factory's release publishes (builder.ref, vm.ref) has the factory's
+    version as its tag and a sha256 digest."""
     ref = text.strip()
     match = BUILDER_REF_RE.match(ref)
     if match is None:
-        return ["builder.ref is not <repository>:v<version>@sha256:<64 hex>"]
+        return [f"{name} is not <repository>:v<version>@sha256:<64 hex>"]
     try:
         version = lockpin.pin_of(lock, "debian-image-factory").version
     except lockpin.LockError as error:
-        return [f"builder.ref cannot be compared with the lock: {error}"]
+        return [f"{name} cannot be compared with the lock: {error}"]
     if match.group("tag") != f"v{version}":
-        return [f"builder.ref tag {match.group('tag')} is not v{version}, the factory version in the lock"]
+        return [f"{name} tag {match.group('tag')} is not v{version}, the factory version in the lock"]
     return []
+
+
+def check_builder_ref(text: str, lock: Mapping[str, object]) -> list[str]:
+    """builder.ref has the factory's version as its tag and a sha256 digest."""
+    return check_pinned_ref("builder.ref", text, lock)
+
+
+def check_vm_ref(text: str, lock: Mapping[str, object]) -> list[str]:
+    """vm.ref has the factory's version as its tag and a sha256 digest."""
+    return check_pinned_ref("vm.ref", text, lock)
 
 
 def check_definition(definition: Mapping[str, object], lock: Mapping[str, object]) -> list[str]:
@@ -173,6 +187,10 @@ def check_definition(definition: Mapping[str, object], lock: Mapping[str, object
     except images.ImageError as error:
         return [str(error)]
     for name, body in table.items():
+        try:
+            images.family_of_kind(images.image_kind(name, body))
+        except images.ImageError as error:
+            problems.append(str(error))
         if body.get("kind") == "oci":
             try:
                 images.repository_of(name)
@@ -224,6 +242,7 @@ def check_repository(root: Path) -> list[str]:
         problems += check_definition(definition, lock)
         problems += check_snapshots(lock)
         problems += check_builder_ref((root / "builder.ref").read_text(encoding="utf-8"), lock)
+        problems += check_vm_ref((root / "vm.ref").read_text(encoding="utf-8"), lock)
     except (lockpin.LockError, images.ImageError, OSError) as error:
         problems.append(str(error))
     return problems

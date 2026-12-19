@@ -18,8 +18,10 @@
 #   - the end of every release run, because a dispatch that arrives while a release is under way is
 #     skipped (below) and would otherwise wait for the next hour.
 #
-# The plan runs against what the last release published (the two ghcr.io repositories and the core
-# tarball on its GitHub release), so it answers exactly "would a release now build anything new?".
+# The plan runs against what the last release published (the two ghcr.io repositories, and on its GitHub
+# release the core tarball, the Incus images, the installer kit and the OS root), so it answers exactly "would
+# a release now build anything new?". The last release is the newest vMAJOR.MINOR.PATCH one: the releases
+# stage2-<16 hex> that an installer in two stages leaves beside it are not versions.
 # A snapshot whose uploads touch no package of these images builds nothing and moves nothing.
 #
 # snapshot.debian.org records the main archive about every six hours and the security archive each time
@@ -227,7 +229,10 @@ jobs:
           ARCHIVE: ${{ needs.trigger.outputs.asked_archive }}
         run: |
           set -eu
-          TAG=$(gh release view --repo "$REPO" --json tagName --jq .tagName)
+          # The newest version release. An installer in two stages also leaves a release stage2-<16 hex> beside
+          # the version ones, so the newest release is read from the version tags only.
+          TAG=$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 200 --json tagName --jq '.[].tagName' |
+            python3 scripts/release_next.py newest)
           export TAG
           scripts/plan-snapshots work
           cat work/outputs.txt >> "$GITHUB_OUTPUT"

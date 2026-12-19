@@ -28,8 +28,8 @@
     },
     {
       "customType": "regex",
-      "description": "The factory's builder image, by tag and digest. It moves with the factory's .pyz in lock.json, in one pull request.",
-      "managerFilePatterns": ["/^builder\\.ref$/"],
+      "description": "The factory's builder image and the VM image of its boot checks, each by tag and digest in its own file (builder.ref, vm.ref). Both move with the factory's .pyz in lock.json, in one pull request.",
+      "managerFilePatterns": ["/^(builder|vm)\\.ref$/"],
       "matchStrings": ["^(?<depName>[^:\\s]+):(?<currentValue>v[0-9][^@\\s]*)@(?<currentDigest>sha256:[0-9a-f]{64})"],
       "datasourceTemplate": "docker"
     }
@@ -52,8 +52,8 @@
       "enabled": false
     },
     {
-      "description": "The factory's .pyz and its builder image move together: builder.ref changes in the same pull request (scripts/policy.py refuses a mismatch).",
-      "matchDepNames": ["foreverworks/debian-image-factory", "ghcr.io/foreverworks/debian-image-factory-builder"],
+      "description": "The factory's .pyz, its builder image and its VM image move together: builder.ref and vm.ref change in the same pull request (scripts/policy.py refuses a mismatch).",
+      "matchDepNames": ["foreverworks/debian-image-factory", "ghcr.io/foreverworks/debian-image-factory-builder", "ghcr.io/foreverworks/debian-image-factory-vm"],
       "groupName": "debian-image-factory"
     },
     {

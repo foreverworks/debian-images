@@ -1,6 +1,10 @@
 # Every night: plan at the newest completed snapshot of each Debian archive against a target that persists between
-# nights, and build, test and keep only what the plan says changed. A night with no relevant upload
-# builds nothing (changed=false) and costs a few index downloads.
+# nights, and build, test and keep only what the plan says changed in the docker family (core and the OCI
+# images). A night with no relevant upload builds nothing (changed=false) and costs a few index downloads.
+#
+# Only the docker family: its checks need Docker and nothing else. The Incus images, the installer and the OS root
+# need a host that answers (Incus, KVM), which a night's cache target cannot hold boot-checked images for, so
+# the pull request and the release build and boot them (ci.yml, release.yml) and the nightly leaves them out.
 #
 # The target lives in the Actions cache: a zot registry on 127.0.0.1 for the OCI images and a dir://
 # directory for core. The newest `nightly-` entry is restored, and a night that built something prunes
@@ -23,6 +27,7 @@ concurrency:
 env:
   ZOT: ghcr.io/project-zot/zot@sha256:9d3de83ac2099e6f4843045b4c9b65b7e8baf40f92d28f54906dee9d4d390fd7 # v2.1.23
   REGISTRY: 127.0.0.1:5000
+  FAMILY: docker
 
 jobs:
   nightly:
@@ -78,17 +83,27 @@ jobs:
           set -eu
           scripts/factory plan --snapshot latest \
             --against "oci://$REGISTRY/images" --against "dir://$PWD/.nightly/core" --out work/plan.json
-          python3 scripts/images.py plan work/plan.json | tee work/states.txt
+          python3 scripts/images.py plan work/plan.json --family "$FAMILY" | tee work/states.txt
           grep '^changed=' work/states.txt >> "$GITHUB_OUTPUT"
+          # What to build: the family's images the plan says build. `--image` builds whatever the state, so the
+          # names of the others (reused, or of another family) are left out.
+          awk '$2 == "build" { print $1 }' work/states.txt > work/images.txt
 
-      - name: Fetch what the plan builds from
+      - name: Fetch what the family builds from
         if: steps.plan.outputs.changed == 'true'
-        run: scripts/factory fetch work/plan.json
+        run: |
+          set -eu
+          set --
+          while read -r image; do set -- "$@" --image "$image"; done < work/images.txt
+          scripts/factory fetch work/plan.json "$@"
 
       - name: Build what changed, reading reused parents from the target
         if: steps.plan.outputs.changed == 'true'
         run: |
-          scripts/factory build work/plan.json --out work/out \
+          set -eu
+          set --
+          while read -r image; do set -- "$@" --image "$image"; done < work/images.txt
+          scripts/factory build work/plan.json --out work/out "$@" \
             --parents "oci://$REGISTRY/images" --parents "dir://$PWD/.nightly/core"
 
       - name: Test what was built, reading reused parents from the target
