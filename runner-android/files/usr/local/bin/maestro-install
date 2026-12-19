@@ -13,10 +13,7 @@ home=${HOME:?}/.maestro
 field() { jq -er --arg key "$1" '.[$key] | strings' "$release" || die "$release has no $1"; }
 version=$(field version) url=$(field url) sha256=$(field sha256)
 [[ $sha256 =~ ^[0-9a-f]{64}$ ]] || die "$release: sha256 is not 64 hex digits"
-case $url in
-  https://*|http://127.0.0.1:*) ;;
-  *) die "$url is not an https URL" ;;
-esac
+[[ $url =~ ^(https://|http://127\.0\.0\.1:[0-9]+/) ]] || die "$url is not an https URL"
 
 if [ "$(cat "$home/.installed" 2>/dev/null || true)" = "$version $sha256" ]; then
   echo "maestro $version: already in $home"

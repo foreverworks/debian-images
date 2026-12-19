@@ -72,6 +72,7 @@ restart the service. A name that is not a device there is an error in the journa
 `~/.android/sdk`, is where `android-actions/setup-android` looks when no variable names another.
 
 ```sh
+sudo -Hu runner android-sdk-install                     # prints the licence and stops: read it first
 sudo -Hu runner android-sdk-install --accept-licenses
 sudo -Hu runner maestro-install                         # ~/.maestro/bin/maestro
 sudo -Hu runner android-avd-create test --cores 4 --ram 4096
@@ -80,7 +81,7 @@ sudo -Hu runner android-avd-create test --cores 4 --ram 4096
 Doing this in every job downloads about 3.5 GB each time, so do it once in an image of your own (next section).
 What a workflow then needs to know:
 
-- `ANDROID_HOME` is `/home/runner/.android/sdk`.
+- Nothing in the image sets `ANDROID_HOME`: set it to `/home/runner/.android/sdk`.
 - `android-actions/setup-android` downloads its own version of the command-line tools unless
   `cmdline-tools-version` is the build the list installs: `17093898`, which is a link to it.
 - `reactivecircus/android-emulator-runner` uses the device that is there with `avd-name: test` and

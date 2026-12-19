@@ -252,7 +252,7 @@ class InstallTests(ToolTest):
 FAKE_AVDMANAGER = """#!/bin/sh
 while [ $# -gt 0 ]; do case $1 in -n) name=$2 ;; esac; shift; done
 mkdir -p "$ANDROID_AVD_HOME/$name.avd"
-printf 'hw.lcd.width = 1080\\nhw.lcd.height=2400\\nskin.name=pixel\\nhw.keyboard=no\\n' > "$ANDROID_AVD_HOME/$name.avd/config.ini"
+printf 'hw.cpu.ncore = 1\\nhw.ramSize=1536M\\nhw.lcd.width = 1080\\nhw.lcd.height=2400\\nskin.name=pixel\\nhw.keyboard=no\\n' > "$ANDROID_AVD_HOME/$name.avd/config.ini"
 touch "$ANDROID_AVD_HOME/$name.ini"
 """
 # Runs until `adb emu kill`; saves the snapshot and says it loaded one as the real one does.

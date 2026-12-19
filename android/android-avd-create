@@ -62,6 +62,8 @@ flags_file=${ANDROID_EMULATOR_FLAGS:-/etc/android-emulator/flags}
 for tool in "$avdmanager" "$emulator" "$adb"; do
   [ -x "$tool" ] || die "$tool is missing: run android-sdk-install first"
 done
+flags=()
+[ -r "$flags_file" ] || die "$flags_file is missing"
 read -r -a flags < "$flags_file" || [ "${#flags[@]}" -gt 0 ] || die "$flags_file is empty"
 
 if [ -z "$package" ]; then
@@ -116,6 +118,8 @@ stop() { # a clean stop; it saves the snapshot, unless the device was started wi
 mkdir -p "$avds"
 "$avdmanager" create avd --force -n "$name" --package "$package" --device "$device" <<< no
 config=$avds/$name.avd/config.ini
+# The profile writes its own cores and memory on some releases: a key is there once, with the value asked for.
+sed -i '/^hw\.cpu\.ncore[ =]/d; /^hw\.ramSize[ =]/d' "$config"
 printf 'hw.cpu.ncore=%s\nhw.ramSize=%sM\n' "$cores" "$ram" >> "$config"
 if [ -n "$screen" ]; then
   # The profile's own screen goes first; a skin, when there is one, overrides hw.lcd.*.
