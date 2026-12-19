@@ -1,0 +1,18 @@
+# Imports the boot pool without the cache file, as the OpenZFS "Debian root on ZFS" guide does: a pool named bpool,
+# found by partition UUID. A machine with another layout masks this unit (docs/layer0.md).
+[Unit]
+DefaultDependencies=no
+Before=zfs-import-scan.service
+Before=zfs-import-cache.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Only where the root is on ZFS: the factory's os-boot check starts the same root from an ext4 partition.
+ExecCondition=/bin/sh -c 'test "$(findmnt -n -o FSTYPE /)" = zfs'
+ExecStart=/sbin/zpool import -N -o cachefile=none -d /dev/disk/by-partuuid bpool
+ExecStartPre=-/bin/mv /etc/zfs/zpool.cache /etc/zfs/preboot_zpool.cache
+ExecStartPost=-/bin/mv /etc/zfs/preboot_zpool.cache /etc/zfs/zpool.cache
+
+[Install]
+WantedBy=zfs-import.target
