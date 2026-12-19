@@ -6,13 +6,18 @@
 # node-<N>  debian plus the nodejs.org release tarball of Node.js N: ghcr.io/foreverworks/node
 # base      core, cloud-init and the usual userland of a cloud image, as an Incus container image (a
 #           metadata tarball and a squashfs, built from the same snapshots; not an OCI image)
+# layer0-installer  core, a kernel, ZFS built by dkms for it and the disk tools: a RAM environment that a running Linux
+#           (a rescue system, say) starts with kexec, in two stages (docs/layer0.md)
+# layer0-os the Debian 13 root filesystem with ZFS and GRUB's programs that the environment above installs, as a tarball
 #
 # Every supported Node.js LTS line has an image. A line leaves on its end-of-life date (DESIGN.md, 4).
 schema = 1
 
 [debian]
 suite = "trixie"                  # Debian 13
-components = ["main"]
+# One list for the whole repository, and every image's own apt sources carry it: contrib holds OpenZFS and its
+# dkms source, non-free-firmware holds the NIC firmware and the CPU microcode of the layer 0 images.
+components = ["main", "contrib", "non-free-firmware"]
 architectures = ["amd64"]
 
 [modules.node]
@@ -102,6 +107,152 @@ packages = [
 ]
 files = "emulator/files"
 hooks = ["android/android-sdk-install", "android/android-avd-create", "emulator/hooks/emulator.sh"]
+
+# ---- layer0-installer and layer0-os (docs/layer0.md)
+
+[images.layer0-installer]
+kind = "installer"
+parent = "core"
+packages = [
+    # The kind adds iproute2, netbase, systemd-sysv and udev.
+    "dbus", "kmod", "iputils-ping", "openssh-server", "curl", "python3",
+    # Debian's metapackages: the lock's snapshot fixes each to one version, so the image holds exactly one kernel
+    # (the hook checks it) and the headers dkms builds the ZFS module against.
+    "linux-image-amd64", "linux-headers-amd64", "zfs-dkms", "zfsutils-linux", "zfs-zed",
+    # What an installation needs: partitioning, filesystems, RAID, the boot manager's tool, kexec to start another kernel.
+    "gdisk", "dosfstools", "mdadm", "kexec-tools", "efibootmgr", "e2fsprogs", "nvme-cli", "procps", "less",
+    "zstd", "xz-utils",
+    # NICs that need firmware to come up at all: the installer must reach the network.
+    "firmware-linux-free", "firmware-realtek", "firmware-bnx2", "firmware-bnx2x",
+]
+files = "layer0/files/installer"
+hooks = ["layer0/hooks/installer.sh"]
+
+[images.layer0-os]
+kind = "os"
+parent = "core"
+packages = [
+    # The toolchain stays (dkms brings gcc and make) so that the ZFS module can be rebuilt when a kernel is installed on a machine later.
+    "dpkg-dev", "linux-image-amd64", "linux-headers-amd64", "zfs-dkms", "zfsutils-linux", "zfs-initramfs", "zfs-zed",
+    # What a machine needs to be reached and to be installed from this root.
+    "openssh-server", "sudo", "python3", "ca-certificates", "curl", "dosfstools", "gdisk", "zstd", "less",
+    "vim-tiny", "iputils-ping", "systemd-timesyncd",
+    "systemd-cryptsetup",
+    # GRUB's programs for BIOS and for EFI, and their tools. Nothing here installs a boot loader (docs/layer0.md).
+    "grub-pc-bin", "grub-efi-amd64-bin", "grub2-common", "ucf", "efibootmgr",
+    "incus-agent",                # for running this root as an Incus virtual machine
+    "intel-microcode", "amd64-microcode",
+    "firmware-linux-free", "firmware-realtek", "firmware-bnx2", "firmware-bnx2x",
+    # The userland of a standard Debian install (debootstrap's required and important priorities and the Recommends of
+    # the packages above), which core and the factory's Recommends-off resolution do not give. ifupdown and dhcpcd-base
+    # are left out: the network is systemd-networkd's.
+    "apt-utils", "cron", "debconf-i18n", "dmidecode", "e2fsprogs", "fdisk", "init", "linux-sysctl-defaults", "login",
+    "logrotate", "nano", "nftables", "whiptail", "libpam-systemd", "libnss-systemd", "dbus-user-session",
+]
+files = "layer0/files/os"
+hooks = ["layer0/hooks/os.sh"]
+apt_sources = "baseline-except-security"   # main and updates at the baseline snapshot, security live
+
+# ---- The two stages of layer0-installer (DESIGN.md 8.1 of the factory; its schema is src/debian_image_factory/stagetable.py).
+#
+# A kexec has to hold the kit in the memory of the system that starts it, more than once while the new kernel takes
+# over, and a rescue system may have 1 GiB. So the environment is two archives. Stage 1 (vmlinuz and initrd.zst, the
+# part that is loaded) boots, brings the network up, answers SSH and mounts stage 2, a squashfs overlaid on stage 1's
+# top-level directories. Nothing below lists files: the packages, module trees and globs name what stage 1 carries, and
+# stage 2 is everything else the build has. The factory brings the mount script (/usr/lib/factory/stage2.sh), its unit
+# and /etc/factory/stage2.env itself.
+
+[stages.layer0-installer]
+# Where stage 1 fetches stage 2 from when no copy is on an EFI system partition: the asset stage2.squashfs of the release
+# stage2-<first 16 hex digits of its sha256> of this repository, published with the kit.
+remote = "github:foreverworks/debian-images"
+
+[stages.layer0-installer.drop]
+# What neither stage carries. Packages are regular expressions on the whole package name: the build toolchain zfs-dkms
+# needed (the artifact keeps its packages, so that the package-set check holds the image to its plan), the kernel
+# headers, and perl and the libraries only it needs. Their files go by dpkg's own file lists.
+packages = [
+    "binutils.*", "libbinutils", "libctf0", "libctf-nobfd0", "libsframe[0-9]+", "libgprofng[0-9]+",
+    "cpp(-[0-9]+)?(-x86-64-linux-gnu)?", "gcc(-[0-9]+)?(-x86-64-linux-gnu)?", 'lib(gcc|stdc\+\+)-[0-9]+-dev',
+    "lib(asan|tsan|hwasan|lsan|ubsan|itm|quadmath|isl|mpc|mpfr)[0-9]+", "libcc1-[0-9]+", "libc6-dev", "libc-dev-bin", "libcrypt-dev",
+    "linux-libc-dev", "rpcsvc-proto", "linux-headers-.+", "linux-kbuild-.+", "pahole", "make", "patch", "dpkg-dev", "libdpkg-perl",
+    "perl", "libperl[0-9.]+", "perl-modules-[0-9.]+", "file", "libmagic.*",
+]
+# Paths, as globs on the image's merged /usr paths: `**` any depth, `*` within a name.
+paths = [
+    "usr/share/doc/**", "usr/share/man/**", "usr/share/info/**", "usr/share/locale/**",
+    "usr/src/**", "var/lib/dkms/zfs/**",   # the source dkms built ZFS from, and dkms's own second copy of the module
+    "boot/vmlinuz-*", "boot/initrd.img-*", "boot/config-*", "boot/System.map-*",   # the kernel is the kit's vmlinuz; the initramfs of the root is no use
+    "vmlinuz", "vmlinuz.old", "initrd.img", "initrd.img.old",   # the links to them
+    "usr/lib/udev/hwdb.d/**",   # the sources of hwdb.bin, which stage 2 carries
+    # Every module tree, the firmware and hwdb.bin stay (stage 2): the environment is the whole functional set, the
+    # graphics drivers included. Only what no installation reads is dropped above.
+]
+
+[stages.layer0-installer.stage1]
+# The roots: their Depends and Pre-Depends closure (var/lib/dpkg/status) is what stage 1 holds of the packages. `cut` is
+# never entered, so the closure stops there.
+packages = [
+    "base-files", "base-passwd", "netbase", "dash", "bash", "coreutils", "sed", "mount", "util-linux", "kmod", "udev", "dbus",
+    "systemd", "systemd-sysv", "openssh-server", "libpam-modules",
+    "curl", "ca-certificates",   # stage 1 fetches stage 2 itself, over HTTPS with certificate checks
+]
+cut = ["perl-base", "debconf", "ucf", "dpkg", "libdb5.3t64"]
+# Kernel module trees, relative to usr/lib/modules/<kernel>/kernel, and with them every module they need (modules.dep).
+modules = [
+    # The network: the NICs of real machines and of virtual ones, so that stage 1 comes up with an address.
+    "drivers/net/ethernet/intel/**", "drivers/net/ethernet/realtek/**", "drivers/net/ethernet/broadcom/bnx2.ko*",
+    "drivers/net/ethernet/broadcom/bnx2x/**", "drivers/net/ethernet/broadcom/bnxt/**", "drivers/net/ethernet/broadcom/tg3.ko*",
+    "drivers/net/virtio_net.ko*", "drivers/virtio/**",
+    # What mounting stage 2 needs: a loop device, squashfs and overlayfs.
+    "drivers/block/loop.ko*", "fs/squashfs/**", "fs/overlayfs/**",
+    # The EFI system partition, where stage 2 can wait for a boot: FAT and its code pages.
+    "fs/fat/fat.ko*", "fs/fat/vfat.ko*", "fs/nls/nls_cp437.ko*", "fs/nls/nls_ascii.ko*",
+    # The disks the partition is on: none of these is built into Debian's kernel, and without them stage 1 sees no disk at
+    # all. NVMe and AHCI (SATA, with sd_mod) for a physical machine, virtio-blk and virtio-scsi for a virtual one.
+    "drivers/nvme/host/nvme.ko*", "drivers/ata/ahci.ko*", "drivers/scsi/sd_mod.ko*", "drivers/block/virtio_blk.ko*",
+    "drivers/scsi/virtio_scsi.ko*",
+    # EFI variables: systemd mounts /sys/firmware/efi/efivars at boot only if the module is there, and a boot manager
+    # entry (efibootmgr) needs them.
+    "fs/efivarfs/**",
+]
+# Firmware a NIC needs to come up at all, relative to usr/lib/firmware.
+firmware = ["rtl_nic/**", "bnx2/**", "bnx2x/**"]
+# Everything a unit or a login reads from /etc, the top-level entries (stage 2 can only add under directories stage 1 has),
+# the module indexes modprobe reads once stage 2 is mounted, the dpkg database, and usr/lib/layer0 (the list of the
+# libraries kexec needs, docs/layer0.md).
+paths = [
+    "etc/**", "root/**", "root", "bin", "sbin", "lib", "lib64", "init", "boot", "dev", "home", "media", "mnt", "opt", "proc", "run",
+    "srv", "sys", "tmp", "dev/**", "run/**", "usr/lib/modules/*/modules.*", "usr/lib/layer0/**", "var/lib/dpkg/status",
+]
+# 44 MiB, a size with about 15% over what a build of these lists was measured at. A build over it fails and names both sizes.
+budget_mib = 44
+
+[stages.layer0-installer.stage1.required]
+# Checks, never inclusions. The modules and programs the mount script runs are required by the factory itself.
+modules = ["e1000e", "ixgbe", "virtio_net", "vfat", "fat", "nls_cp437", "nls_ascii",
+           "nvme", "ahci", "sd_mod", "virtio_blk", "virtio_scsi", "efivarfs"]
+paths = [
+    "usr/sbin/sshd", "usr/lib/openssh/sftp-server", "usr/lib/systemd/systemd", "usr/lib/systemd/systemd-networkd",
+    "usr/lib/systemd/systemd-networkd-wait-online",   # the mount script waits for the network with it before the remote
+    "etc/ssh/sshd_config", "var/lib/dpkg/status",
+]
+
+[stages.layer0-installer.stage2]
+# Files a stage 1 package lists that stage 1 can do without: the iconv modules, the SSH client (ssh-keygen stays).
+paths = [
+    "usr/lib/x86_64-linux-gnu/gconv/**", "usr/bin/ssh", "usr/bin/scp", "usr/bin/sftp", "usr/bin/ssh-add", "usr/bin/ssh-agent",
+    "usr/bin/ssh-keyscan", "usr/bin/ssh-copy-id", "usr/lib/openssh/ssh-keysign", "usr/lib/openssh/ssh-pkcs11-helper",
+    "usr/lib/openssh/ssh-sk-helper",
+]
+# 190 MiB, likewise with about 15% over the size of stage 2 as built.
+budget_mib = 190
+
+[stages.layer0-installer.stage2.required]
+# The ZFS module and the graphics driver of a machine's console, the interpreter, the pool tool and the hardware database:
+# what only stage 2 holds, which the boot check runs a program of (the first of the paths that is an executable).
+modules = ["zfs", "i915"]
+paths = ["usr/bin/python3", "usr/sbin/zpool", "usr/lib/udev/hwdb.bin"]
 
 [checks]
 default = ["builtin"]

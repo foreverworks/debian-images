@@ -1,0 +1,12 @@
+[Unit]
+Description=Create missing SSH host keys (each boot of this environment is a new machine)
+Before=ssh.service
+
+[Service]
+Type=oneshot
+# The image holds no host key. This creates the ones that are missing at every boot, so that the SSH server comes up
+# whether or not sshd-keygen.service's first-boot condition holds (an appended file may give the environment a machine ID).
+ExecStart=/usr/bin/ssh-keygen -A
+
+[Install]
+WantedBy=multi-user.target

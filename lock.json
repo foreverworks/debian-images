@@ -19,6 +19,12 @@
       ],
       "version": "2.4.3-1~debian.13~trixie"
     },
+    "debian-baseline": {
+      "description": "The baseline snapshot: apt sources written into images that ask for them point here.",
+      "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
+      "url": "https://snapshot.debian.org/archive/debian/{version}/dists/trixie/InRelease",
+      "version": "20261124T202946Z"
+    },
     "debian-image-factory": {
       "datasource": "github-releases",
       "depName": "foreverworks/debian-image-factory",
