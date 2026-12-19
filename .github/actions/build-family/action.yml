@@ -55,11 +55,22 @@ runs:
     # runner's user because a group added now does not reach the job's processes, and nobody else is on the
     # machine to reach it. Docker's rules would drop what instances send through incusbr0 (Incus's documented
     # remedy for a host that runs Docker), so the bridge is let through its DOCKER-USER chain.
+    #
+    # The runner is Ubuntu, whose kernel adds two AppArmor restrictions on unprivileged processes that Debian's has
+    # not. With them an instance's own processes run stacked under "unconfined" (change_profile "converted to
+    # stacking" in the kernel log), systemd in it may neither signal nor trace its services, and no boot ever ends:
+    # journald, networkd and resolved start and never report ready. They are off on this throwaway machine, so it is
+    # the Incus host a Debian one is.
     - name: Incus on this runner, which is the host of the Incus checks
       if: ${{ inputs.family == 'incus' }}
       shell: bash
       run: |
         set -eu
+        for restriction in unprivileged_unconfined unprivileged_userns; do
+          if [ -e "/proc/sys/kernel/apparmor_restrict_$restriction" ]; then
+            sudo sysctl -w "kernel.apparmor_restrict_$restriction=0"
+          fi
+        done
         sudo systemctl start incus.service incus.socket || true
         sudo incus admin waitready --timeout 120
         sudo incus admin init --minimal
