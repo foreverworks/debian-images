@@ -1,0 +1,11 @@
+# An address by DHCP on every wired interface no other file names. The 99 makes it the last one read, so a .network file
+# of a lower number, added to the RAM disk, decides for the interfaces it matches (docs/layer0.md). An interface without
+# a cable does not hold up the boot.
+[Match]
+Type=ether
+
+[Link]
+RequiredForOnline=no-carrier:routable
+
+[Network]
+DHCP=yes

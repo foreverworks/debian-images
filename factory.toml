@@ -180,7 +180,10 @@ packages = [
 ]
 # Paths, as globs on the image's merged /usr paths: `**` any depth, `*` within a name.
 paths = [
-    "usr/share/doc/**", "usr/share/man/**", "usr/share/info/**", "usr/share/locale/**",
+    # Of the documentation, the copyright files stay (in stage 2): the licences of what the kit holds ask for them.
+    "usr/share/doc/*/changelog*", "usr/share/doc/*/NEWS*", "usr/share/doc/*/README*", "usr/share/doc/*/examples/**",
+    "usr/share/doc/*/*.gz", "usr/share/doc/*/*.html", "usr/share/doc/*/html/**",
+    "usr/share/man/**", "usr/share/info/**", "usr/share/locale/**",
     "usr/src/**", "var/lib/dkms/zfs/**",   # the source dkms built ZFS from, and dkms's own second copy of the module
     "boot/vmlinuz-*", "boot/initrd.img-*", "boot/config-*", "boot/System.map-*",   # the kernel is the kit's vmlinuz; the initramfs of the root is no use
     "vmlinuz", "vmlinuz.old", "initrd.img", "initrd.img.old",   # the links to them
@@ -239,8 +242,10 @@ paths = [
 ]
 
 [stages.layer0-installer.stage2]
-# Files a stage 1 package lists that stage 1 can do without: the iconv modules, the SSH client (ssh-keygen stays).
+# Files a stage 1 package lists that stage 1 can do without: the iconv modules, the copyright files, the SSH client
+# (ssh-keygen stays).
 paths = [
+    "usr/share/doc/**", "usr/share/common-licenses/**",
     "usr/lib/x86_64-linux-gnu/gconv/**", "usr/bin/ssh", "usr/bin/scp", "usr/bin/sftp", "usr/bin/ssh-add", "usr/bin/ssh-agent",
     "usr/bin/ssh-keyscan", "usr/bin/ssh-copy-id", "usr/lib/openssh/ssh-keysign", "usr/lib/openssh/ssh-pkcs11-helper",
     "usr/lib/openssh/ssh-sk-helper",
@@ -252,7 +257,7 @@ budget_mib = 190
 # The ZFS module and the graphics driver of a machine's console, the interpreter, the pool tool and the hardware database:
 # what only stage 2 holds, which the boot check runs a program of (the first of the paths that is an executable).
 modules = ["zfs", "i915"]
-paths = ["usr/bin/python3", "usr/sbin/zpool", "usr/lib/udev/hwdb.bin"]
+paths = ["usr/bin/python3", "usr/sbin/zpool", "usr/lib/udev/hwdb.bin", "usr/share/doc/zfs-dkms/copyright"]
 
 [checks]
 default = ["builtin"]

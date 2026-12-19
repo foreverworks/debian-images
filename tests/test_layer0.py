@@ -291,6 +291,7 @@ class FilesTests(unittest.TestCase):
         self.assertEqual(
             found,
             {
+                "installer/etc/systemd/network/99-dhcp.network",
                 "installer/etc/systemd/system/ssh-keygen-boot.service",
                 "os/etc/initramfs-tools/conf.d/resume",
                 "os/etc/locale.conf",

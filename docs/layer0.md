@@ -37,8 +37,7 @@ digest:
 
 1. **esp**: the file `factory/stage2-<first 16 hex digits of the digest>.squashfs` on an EFI system partition.
 2. **remote**: the asset `stage2.squashfs` of the release `stage2-<first 16 hex digits of the digest>` of
-   `github.com/foreverworks/debian-images`, fetched over HTTPS by `curl`. It needs the network, so a network
-   configuration (below).
+   `github.com/foreverworks/debian-images`, fetched over HTTPS by `curl`. It needs the network (below).
 3. **push**: waits, without a limit, for a file at `/run/factory/stage2.squashfs`. Write it as
    `stage2.squashfs.part` and rename it when it is whole. `/run/factory/stage2.waiting` says the wait has begun.
 
@@ -78,7 +77,9 @@ cat > overlay/etc/systemd/network/10-uplink.network <<'EOF'
 [Match]
 Name=en* eth*
 [Network]
-DHCP=yes
+Address=192.0.2.10/24
+Gateway=192.0.2.1
+DNS=192.0.2.53
 EOF
 ( cd overlay && find . -mindepth 1 | cpio -o -H newc --owner=0:0 ) > overlay.cpio
 
@@ -89,8 +90,9 @@ cat overlay.cpio >> initrd.img
 
 Then `kexec -l` as above. The SSH server allows `root` by key only, and creates its host keys at every boot, so the
 host key differs each time: pin it through the console or another channel the first time. The same overlay can carry
-a static address instead of DHCP, an `etc/factory/stage2.sources`, or a file `stage2.squashfs` to push. `systemd-networkd`
-is enabled in the image and has no configuration: without a `.network` file the machine has no address.
+a static address instead of DHCP, an `etc/factory/stage2.sources`, or a file `stage2.squashfs` to push. The
+image asks for an address by DHCP on every wired interface (`/etc/systemd/network/99-dhcp.network`), so the
+`.network` file above is only needed for something else: a file with a lower number wins for the interfaces it matches.
 
 ### What is in it
 
@@ -100,7 +102,7 @@ network cards that cannot come up without it (`firmware-linux-free`, `firmware-r
 `firmware-bnx2x`). The build toolchain that dkms needed (compilers, binutils, perl, the headers) is in the image's package
 list, so the package-set check holds the image to its plan, and is removed from both stages by `drop` in the stage
 table: its files are not in the kit. Documentation, manual pages, locales and the kernel's own initramfs are dropped
-the same way. The list of dropped packages is in `kit.json`.
+the same way; each package's `copyright` file stays, in stage 2. The list of dropped packages is in `kit.json`.
 
 Stage 1 holds the modules of the common network cards (Intel, Realtek, Broadcom, virtio), of the loop device,
 squashfs, overlayfs, FAT, NVMe, AHCI and virtio disks, and EFI variables, and the firmware of Realtek and Broadcom
@@ -146,7 +148,7 @@ the initramfs holds the machine's pool configuration, and the boot loader (`grub
 - **No boot loader installed.** The OS has GRUB's programs and no `grub.cfg`, no EFI entry and no boot sector.
 - **No partitioning or pool layout.** The images carry `gdisk`, `zpool` and the rest, and no opinion on how a disk is
   laid out. The one trace of a convention is the `bpool` unit above.
-- **No network configuration.** The installer needs one in the appended archive; the OS image needs one on the machine.
+- **No network configuration in the OS image.** The machine needs its own. The installer has DHCP and nothing else.
 - **No VPN, cloud or management agent.** An image that needs one is defined in the user's own repository. `layer0-os` can be
   its parent; an installer in two stages cannot be one (a child's additions belong to one of the stages), so the
   installer's definition is copied and extended.
@@ -154,8 +156,7 @@ the initramfs holds the machine's pool configuration, and the boot loader (`grub
 ## Licences
 
 Facts about what the images contain. The images are Debian packages from the pinned snapshot; each package is under
-its own licences, in its `copyright` file (`usr/share/doc/<package>/copyright` in the OS image; the installer's kit drops
-`usr/share/doc`, and every package's file is in its `.deb` at the snapshot, whose versions the SBOM lists). The
+its own licences, in its `copyright` file (`usr/share/doc/<package>/copyright`, in both images; the SBOM lists every package and its version). The
 [LICENSE](../LICENSE) of this repository covers the files of this repository, not the packages in the images.
 
 - **The kernel** is Debian's `linux-image-amd64` line, licensed under GPL-2.0 with the kernel's syscall exception.
