@@ -23,7 +23,7 @@ describes the mechanism):
 
 - **Stage 1** is `vmlinuz` and `initrd.zst`, up to 44 MiB. It boots, starts `systemd-networkd` and the SSH server, and
   runs the factory's mount script.
-- **Stage 2** is `stage2.squashfs`, up to 190 MiB: the ZFS module, Python, the tools, the firmware, the rest of the
+- **Stage 2** is `stage2.squashfs`, up to 145 MiB: the ZFS module, Python, the tools, the firmware, the rest of the
   kernel's modules. The mount script finds it, checks its sha256 (stage 1 holds the digest of the one stage 2 it
   takes), and overlays it on stage 1's directories. It lives in RAM, under `/run`, whose tmpfs systemd limits to a
   fifth of the memory: the machine needs room for both stages and for what its operator does.

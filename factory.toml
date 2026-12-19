@@ -255,8 +255,8 @@ paths = [
     "usr/bin/ssh-keyscan", "usr/bin/ssh-copy-id", "usr/lib/openssh/ssh-keysign", "usr/lib/openssh/ssh-pkcs11-helper",
     "usr/lib/openssh/ssh-sk-helper",
 ]
-# 190 MiB, likewise with about 15% over the size of stage 2 as built.
-budget_mib = 190
+# 145 MiB, likewise: stage 2 was 125 MiB when it was first built.
+budget_mib = 145
 
 [stages.layer0-installer.stage2.required]
 # The ZFS module and the graphics driver of a machine's console, the interpreter, the pool tool and the hardware database:
