@@ -20,7 +20,13 @@ chown -R runner:runner /home/runner
 for registration in .runner .credentials .credentials_rsaparams; do
   if [ -e "$home/$registration" ]; then echo "runner.sh: the image holds a runner registration: $registration" >&2; exit 1; fi
 done
-"$home/bin/Runner.Listener" --version   # its libraries are all there
+# Its libraries are all there. Even --version writes a log, in _diag beside the binaries: run as root, it leaves a
+# directory the account cannot write, and the runner then stops at its first log line. So the account runs it, and
+# the log is deleted.
+runuser -u runner -- "$home/bin/Runner.Listener" --version
+rm -rf "$home/_diag"
+foreign=$(find /home/runner ! -user runner -print -quit)
+if [ -n "$foreign" ]; then echo "runner.sh: not the account's own: $foreign" >&2; exit 1; fi
 
 # Tailscale's client is here for the jobs that join a network, and a job that does runs its own tailscaled.
 # Masked, not only disabled: a unit without a preset is enabled at an instance's first boot, and a mask is a
