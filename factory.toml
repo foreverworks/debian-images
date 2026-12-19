@@ -78,5 +78,30 @@ packages = ["jq"]
 files = "stack/files"
 hooks = ["stack/hooks/stack.sh"]
 
+# The Android images hold no part of the Android SDK, which Google's licence does not let anyone redistribute: they
+# carry what it needs and the tools that install it from Google on the user's machine (docs/android.md). A tool
+# in android/ is listed as a hook of both, and copies itself to /usr/local/bin.
+[images.runner-android]
+kind = "incus"
+parent = "runner"
+packages = [
+    "default-jre-headless",       # sdkmanager and avdmanager; a job brings its own JDK
+    "python3",                    # android-sdk-install
+    # What the emulator loads, even without a window.
+    "libgl1", "libnss3", "libpulse0", "libxcomposite1", "libxcursor1", "libxdamage1", "libxi6", "libxrandr2", "libxtst6",
+]
+files = "runner-android/files"
+hooks = ["android/android-sdk-install", "android/android-avd-create", "runner-android/hooks/runner-android.sh"]
+
+[images.emulator]
+kind = "incus"
+parent = "base"
+packages = [
+    "default-jre-headless", "python3", "unzip",
+    "libgl1", "libnss3", "libpulse0", "libxcomposite1", "libxcursor1", "libxdamage1", "libxi6", "libxrandr2", "libxtst6",
+]
+files = "emulator/files"
+hooks = ["android/android-sdk-install", "android/android-avd-create", "emulator/hooks/emulator.sh"]
+
 [checks]
 default = ["builtin"]

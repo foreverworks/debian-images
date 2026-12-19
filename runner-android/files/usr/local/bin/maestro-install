@@ -1,0 +1,38 @@
+#!/bin/bash
+# maestro-install [RELEASE.json]: install the Maestro release that /etc/maestro/release.json (or the file named)
+# pins, in ~/.maestro, where Maestro's own installer puts it. A second run at the same version changes nothing.
+#
+# Maestro is Apache-2.0, but its release zip also holds simulator-server, a proprietary program whose licence
+# allows it to be distributed only as a part of Maestro's own releases. So the image does not carry the zip, and
+# this fetches it from Maestro's release page on the user's machine.
+set -euo pipefail
+die() { echo "maestro-install: $*" >&2; exit 1; }
+
+release=${1:-/etc/maestro/release.json}
+home=${HOME:?}/.maestro
+field() { jq -er --arg key "$1" '.[$key] | strings' "$release" || die "$release has no $1"; }
+version=$(field version) url=$(field url) sha256=$(field sha256)
+[[ $sha256 =~ ^[0-9a-f]{64}$ ]] || die "$release: sha256 is not 64 hex digits"
+case $url in
+  https://*|http://127.0.0.1:*) ;;
+  *) die "$url is not an https URL" ;;
+esac
+
+if [ "$(cat "$home/.installed" 2>/dev/null || true)" = "$version $sha256" ]; then
+  echo "maestro $version: already in $home"
+  exit 0
+fi
+work=$(mktemp -d "$HOME/.maestro-install.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+curl -fsSL --retry 3 --connect-timeout 15 -o "$work/maestro.zip" "$url" || die "cannot download $url"
+echo "$sha256  $work/maestro.zip" | sha256sum --check --status || die "$url is not the file $release pins: not installed"
+unzip -q "$work/maestro.zip" -d "$work/unpacked"
+[ -x "$work/unpacked/maestro/bin/maestro" ] || die "$url holds no maestro/bin/maestro"
+echo "$version $sha256" > "$work/unpacked/maestro/.installed"
+# bin and lib are the release's; anything else in ~/.maestro (settings, test results) is the user's and stays.
+mkdir -p "$home" "$work/old"
+for part in bin lib .installed; do
+  [ ! -e "$home/$part" ] || mv "$home/$part" "$work/old/"
+  mv "$work/unpacked/maestro/$part" "$home/"
+done
+echo "maestro $version: in $home/bin"

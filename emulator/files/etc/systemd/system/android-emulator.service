@@ -1,0 +1,21 @@
+# emulator: the one Android emulator of this instance.
+[Unit]
+Description=Android emulator
+Documentation=https://github.com/foreverworks/debian-images/blob/main/docs/android.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# No SDK or no device yet is not a failure: the condition prints what to run, and the unit stays stopped.
+ExecCondition=/usr/local/sbin/android-emulator-start --check
+ExecStart=/usr/local/sbin/android-emulator-start
+Restart=on-failure
+RestartSec=5
+# A wrong configuration (exit 78): starting again would not help.
+RestartPreventExitStatus=78
+# The emulator's own processes (QEMU, the crash reporter) end with it.
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

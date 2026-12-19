@@ -1,0 +1,143 @@
+#!/bin/bash
+# android-avd-create: create an Android virtual device and its quickboot snapshot, and prove that the snapshot
+# loads. Run it as the account that will run the emulator, after android-sdk-install. It needs /dev/kvm.
+#
+# The snapshot is taken with the flags in /etc/android-emulator/flags. An emulator refuses a snapshot taken with
+# other hardware settings (GPU mode, cores, memory) and boots cold instead, so whoever starts the device later
+# must use the same flags and leave the device's config.ini as it is here.
+#
+# Listed as a hook in factory.toml, it copies itself to /usr/local/bin and does nothing else.
+set -euo pipefail
+
+case $0 in
+  /run/factory/hooks/*) install -m 0755 "$0" /usr/local/bin/android-avd-create; exit 0 ;;
+esac
+
+usage() {
+  cat <<'USAGE'
+usage: android-avd-create NAME [--package SYSTEM_IMAGE] [--device DEVICE] [--cores N] [--ram MIB]
+                               [--screen WIDTHxHEIGHT@DPI] [--boot-timeout SECONDS] [--force]
+
+  --package   the system image's SDK path (default: the one that is installed, when there is only one)
+  --device    a hardware profile of `avdmanager list device` (default pixel_6)
+  --cores     the device's CPUs (default 4, or all of this machine's when it has fewer)
+  --ram       the device's memory in MiB (default 4096)
+  --screen    a screen other than the hardware profile's, such as 720x1600@280. Frames are drawn on the CPU, so
+              a smaller screen is faster
+  --boot-timeout  how long the first, cold boot may take (default 600)
+  --force     replace a device of that name
+USAGE
+}
+die() { echo "android-avd-create: $*" >&2; exit 1; }
+
+name='' package='' device=pixel_6 cores='' ram=4096 screen='' boot_timeout=600 force=no
+while [ $# -gt 0 ]; do
+  case $1 in
+    --package|--device|--cores|--ram|--screen|--boot-timeout)
+      [ $# -ge 2 ] || die "$1 needs a value"
+      case $1 in
+        --package) package=$2 ;; --device) device=$2 ;; --cores) cores=$2 ;; --ram) ram=$2 ;;
+        --screen) screen=$2 ;; --boot-timeout) boot_timeout=$2 ;;
+      esac
+      shift 2 ;;
+    --force) force=yes; shift ;;
+    -h|--help) usage; exit 0 ;;
+    -*) usage >&2; die "unknown option $1" ;;
+    *) [ -z "$name" ] || die "one device at a time"; name=$1; shift ;;
+  esac
+done
+[ -n "$name" ] || { usage >&2; exit 2; }
+[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "$name: a device name has letters, digits, dots, - and _ only"
+[ -n "$cores" ] || { cores=$(nproc); [ "$cores" -le 4 ] || cores=4; }
+for number in "$cores" "$ram" "$boot_timeout"; do
+  [[ $number =~ ^[1-9][0-9]*$ ]] || die "$number is not a whole number"
+done
+[[ -z $screen || $screen =~ ^[0-9]+x[0-9]+@[0-9]+$ ]] || die "$screen is not WIDTHxHEIGHT@DPI"
+
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.android/sdk}}
+avds=${ANDROID_AVD_HOME:-$HOME/.android/avd}
+export ANDROID_HOME=$sdk ANDROID_SDK_ROOT=$sdk ANDROID_AVD_HOME=$avds
+avdmanager=$sdk/cmdline-tools/latest/bin/avdmanager emulator=$sdk/emulator/emulator adb=$sdk/platform-tools/adb
+flags_file=${ANDROID_EMULATOR_FLAGS:-/etc/android-emulator/flags}
+for tool in "$avdmanager" "$emulator" "$adb"; do
+  [ -x "$tool" ] || die "$tool is missing: run android-sdk-install first"
+done
+read -r -a flags < "$flags_file" || [ "${#flags[@]}" -gt 0 ] || die "$flags_file is empty"
+
+if [ -z "$package" ]; then
+  found=()
+  for image in "$sdk"/system-images/*/*/*/package.xml; do
+    [ -f "$image" ] || continue
+    image=${image#"$sdk"/} image=${image%/package.xml}
+    found+=("${image//\//;}")
+  done
+  [ "${#found[@]}" -eq 1 ] || die "${#found[@]} system images are installed, so name one with --package: ${found[*]}"
+  package=${found[0]}
+fi
+[ -f "$sdk/${package//;//}/package.xml" ] || die "system image $package is not installed"
+[ ! -e "$avds/$name.ini" ] || [ "$force" = yes ] || die "there is a device $name already (--force replaces it)"
+# The emulator's own answer: no /dev/kvm, no permission on it and no virtualisation in the CPU each say so.
+"$emulator" -accel-check < /dev/null || die "the emulator cannot use /dev/kvm here (see above)"
+
+log=$(mktemp) pid=''
+cleanup() {
+  status=$?
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
+  [ "$status" -eq 0 ] || { echo "---- the emulator's output ----"; cat "$log"; } >&2
+  "$adb" kill-server < /dev/null > /dev/null 2>&1 || true
+  rm -f "$log"
+}
+trap cleanup EXIT
+
+# Every command gets /dev/null as its input: `adb shell` reads stdin, and would eat the rest of a script that
+# the shell itself reads from there.
+device_shell() { "$adb" -s emulator-5554 shell "$@" < /dev/null 2>/dev/null | tr -d '\r'; }
+start() { # <seconds> <flag>...: start the device and wait for Android
+  local limit=$1 begun=$SECONDS; shift
+  "$emulator" -avd "$name" -port 5554 "${flags[@]}" "$@" < /dev/null > "$log" 2>&1 &
+  pid=$!
+  until [ "$(device_shell getprop sys.boot_completed || true)" = 1 ]; do
+    kill -0 "$pid" 2>/dev/null || die "the emulator ended before Android had booted"
+    [ $((SECONDS - begun)) -lt "$limit" ] || die "Android did not boot in $limit s"
+    sleep 1
+  done
+  echo "$name: booted in $((SECONDS - begun)) s"
+}
+stop() { # a clean stop; it saves the snapshot, unless the device was started with -no-snapshot-save
+  local begun=$SECONDS
+  "$adb" -s emulator-5554 emu kill < /dev/null > /dev/null
+  while kill -0 "$pid" 2>/dev/null; do
+    [ $((SECONDS - begun)) -lt 180 ] || die "the emulator did not end in 180 s"
+    sleep 1
+  done
+  pid=''
+}
+
+mkdir -p "$avds"
+"$avdmanager" create avd --force -n "$name" --package "$package" --device "$device" <<< no
+config=$avds/$name.avd/config.ini
+printf 'hw.cpu.ncore=%s\nhw.ramSize=%sM\n' "$cores" "$ram" >> "$config"
+if [ -n "$screen" ]; then
+  # The profile's own screen goes first; a skin, when there is one, overrides hw.lcd.*.
+  sed -i '/^hw\.lcd\.\(width\|height\|density\)[ =]/d; /^skin\./d' "$config"
+  size=${screen%@*}
+  printf 'hw.lcd.width=%s\nhw.lcd.height=%s\nhw.lcd.density=%s\n' "${size%x*}" "${size#*x}" "${screen#*@}" >> "$config"
+fi
+
+echo "$name: the first boot, which is a cold one"
+"$adb" start-server < /dev/null > /dev/null 2>&1
+start "$boot_timeout" -no-snapshot-load
+device_shell input keyevent 82 || true   # past the lock screen
+sleep "${ANDROID_SETTLE_SECONDS:-20}"     # let the first boot's work end, so the snapshot is of an idle device
+stop
+[ -f "$avds/$name.avd/snapshots/default_boot/snapshot.pb" ] || die "the emulator saved no snapshot"
+
+echo "$name: the second boot, from the snapshot"
+start 120 -no-snapshot-save
+# The emulator's own line when it did load it. Without it this was a cold boot, however fast.
+grep -q "Successfully loaded snapshot 'default_boot'" "$log" || die "the snapshot did not load"
+if [ -n "$screen" ]; then
+  [ "$(device_shell wm size | sed -n 's/^Physical size: //p')" = "${screen%@*}" ] || die "the screen is not $screen"
+fi
+echo "$name: Android $(device_shell getprop ro.build.version.release), $package, its snapshot loads"
+stop

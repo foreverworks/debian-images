@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "repository": "https://dl.google.com/android/repository/",
+  "packages": {
+    "cmdline-tools;24.0": {
+      "version": "24.0",
+      "url": "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip",
+      "sha256": "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3",
+      "sha1": "004febf4fc1c08a429c3a8bb9811ce5b48c69652",
+      "links": [
+        "cmdline-tools/latest"
+      ]
+    },
+    "platform-tools": {
+      "version": "37.0.3",
+      "url": "https://dl.google.com/android/repository/platform-tools_r37.0.3-linux.zip",
+      "sha256": "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1",
+      "sha1": "e1579b288a7ae4e9bc28dedec6a154d78b3c04ed"
+    },
+    "emulator": {
+      "version": "37.3.10",
+      "url": "https://dl.google.com/android/repository/emulator-linux_x64-16970787.zip",
+      "sha256": "a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26",
+      "sha1": "5f7314368fc6c05c937f6991bb4106214dc389e7"
+    },
+    "system-images;android-37.2;google_apis;x86_64": {
+      "version": "8",
+      "url": "https://dl.google.com/android/repository/sys-img/google_apis/x86_64-37.2_r08.zip",
+      "sha256": "a32a005a723d11a22994b3593650eae23d3faaa6040a6ae57d037b523a2f725a",
+      "sha1": "3bb0633af633263a067acfcb31ddc957bdea7656"
+    }
+  }
+}

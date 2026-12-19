@@ -1,0 +1,48 @@
+#!/bin/bash
+# android-emulator-start [--check]: start the Android virtual device that the instance's configuration names.
+#
+# The name is the Incus key `user.avd` (incus config set INSTANCE user.avd=NAME), read through /dev/incus; with
+# no such key, the only device there is. It runs as the account `emulator` with the flags its snapshot was taken
+# with, and never saves a snapshot, so every start is from the one android-avd-create made.
+#
+# With no SDK or no device yet it says what to run and exits 1; --check, the service's ExecCondition, checks only
+# that. A name that is not a device, and a /dev/kvm the account cannot use, exit 78.
+set -euo pipefail
+
+account=emulator
+home=$(getent passwd "$account" | cut -d: -f6)
+sdk=$home/.android/sdk avds=$home/.android/avd
+say() { echo "android-emulator: $*" >&2; }
+
+if [ ! -x "$sdk/emulator/emulator" ]; then
+  say "there is no Android SDK in this instance, so there is nothing to start. Google's licence does not let this"
+  say "image carry one. To read the licence, then to accept it and install the packages:"
+  say "  sudo -Hu $account android-sdk-install"
+  say "  sudo -Hu $account android-sdk-install --accept-licenses"
+  exit 1
+fi
+shopt -s nullglob
+devices=("$avds"/*.ini)
+devices=("${devices[@]##*/}")
+devices=("${devices[@]%.ini}")
+if [ "${#devices[@]}" -eq 0 ]; then
+  say "there is no virtual device yet. To create one and start it:"
+  say "  sudo -Hu $account android-avd-create phone"
+  say "  systemctl start android-emulator"
+  exit 1
+fi
+
+[ "${1:-}" != --check ] || exit 0
+
+avd=$(curl -sf --max-time 10 --unix-socket /dev/incus/sock http://incus/1.0/config/user.avd || true)
+if [ -z "$avd" ]; then
+  [ "${#devices[@]}" -eq 1 ] || { say "there are ${#devices[@]} devices (${devices[*]}): name one with incus config set INSTANCE user.avd=NAME"; exit 78; }
+  avd=${devices[0]}
+fi
+[[ " ${devices[*]} " == *" $avd "* ]] || { say "user.avd names $avd, and the devices here are: ${devices[*]}"; exit 78; }
+
+runuser -u "$account" -- test -r /dev/kvm -a -w /dev/kvm \
+  || { say "the account $account cannot use /dev/kvm: add it to the instance as docs/android.md says"; exit 78; }
+read -r -a flags < /etc/android-emulator/flags
+exec runuser -u "$account" -- env HOME="$home" ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk" ANDROID_AVD_HOME="$avds" \
+  "$sdk/emulator/emulator" -avd "$avd" -port 5554 "${flags[@]}" -no-snapshot-save

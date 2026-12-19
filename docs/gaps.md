@@ -88,7 +88,8 @@ These are not factory gaps. The images this catalog started from carry more than
 
 - `runner` has no per-repository cache volume script (`runner-cache`) and no packages that only one project's jobs
   use (`postgresql-client-17`, `age`, `poppler-utils`). A consumer adds them in an image of its own on `runner`.
-- Images that need the Android SDK, a JDK or other inputs of one team's own (an Android runner, an emulator) are
-  not here.
+- `runner-android` and `emulator` hold no part of the Android SDK, and `runner-android` does not hold Maestro: their
+  licences do not let this repository redistribute them. The images carry tools that install them on the user's
+  machine ([android.md](android.md)).
 - `stack` keeps `tailnet-join`, which joins a Tailscale network with an auth key an instance's first boot supplies.
   It names no network and holds no key.

@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Install the Android SDK packages that a JSON list pins, each at exactly the version the list names.
+
+Usage: android-sdk-install [--packages FILE] [--sdk DIR] [--accept-licenses] [--list] [PACKAGE...]
+
+The images that carry this tool hold no part of the Android SDK, because Google's licence does not let
+anyone redistribute it. This tool downloads the packages from Google to the machine it runs on. Without
+--accept-licenses it prints every licence the packages need and changes nothing (exit status 3).
+
+  --packages FILE     the list (default /etc/android-sdk/packages.json)
+  --sdk DIR           the SDK root (default $ANDROID_HOME, $ANDROID_SDK_ROOT, then ~/.android/sdk)
+  --accept-licenses   you have read the licences and accept them
+  --list              print the list's packages, and whether each is installed, and stop
+  PACKAGE             install only these (default: everything on the list)
+
+The list names each package by its SDK path (`platform-tools`, `platforms;android-36`):
+
+  {"schema": 1,
+   "repository": "https://dl.google.com/android/repository/",
+   "packages": {"platform-tools": {"version": "37.0.3", "url": "https://...zip", "sha256": "..."}}}
+
+An entry has a `sha256`, a `sha1` (what Google publishes) or both, and may have `links`: names below the SDK
+root that point at the package, such as `cmdline-tools/latest`. A package already there at the listed version
+is left alone, so a second run changes nothing and needs no network.
+
+Why not sdkmanager: it installs only the newest version of a package and checks only Google's sha1. Beside each
+package this writes the package.xml that sdkmanager would have written, made from the manifest Google serves at
+that moment, so sdkmanager and Gradle see the package at its version.
+
+Listed as a hook in factory.toml, it copies itself to /usr/local/bin and does nothing else.
+"""
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+HOOKS = "/run/factory/hooks/"
+"""Where the factory puts an image's hooks while it builds the image."""
+DEFAULT_LIST = Path("/etc/android-sdk/packages.json")
+COMMON_NS = "http://schemas.android.com/repository/android/common/02"
+CHECKSUMS = {"sha256": 64, "sha1": 40}
+PATH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:;[A-Za-z0-9][A-Za-z0-9._-]*)*")
+LINK_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)+")
+ATTEMPTS = 3
+REFUSED = 3
+"""The exit status when a licence is not accepted."""
+
+
+class SdkError(Exception):
+    """The list, a download or a package cannot be used."""
+
+
+class Package(NamedTuple):
+    path: str  # "system-images;android-36;google_apis;x86_64"
+    version: str
+    url: str
+    checksums: dict[str, str]
+    links: tuple[str, ...]
+
+    def directory(self, sdk: Path) -> Path:
+        return sdk.joinpath(*self.path.split(";"))
+
+
+class License(NamedTuple):
+    name: str
+    text: str
+
+    @property
+    def digest(self) -> str:
+        """What sdkmanager and Gradle keep in licenses/<name>: the sha1 of the text with its lines unwrapped."""
+        text = re.sub(r"(?<=\s)[ \t]*", "", self.text)
+        text = re.sub(r"(?<!\n)\n(?!\n)", " ", text)
+        return hashlib.sha1(re.sub(r" +", " ", text).strip().encode()).hexdigest()
+
+
+# ---- the list -------------------------------------------------------------------------------------
+
+
+def checked_url(value: object, where: str) -> str:
+    """An https URL, or plain http to this machine only."""
+    parts = urllib.parse.urlsplit(value) if isinstance(value, str) else None
+    if parts is None or not (
+        (parts.scheme == "https" and parts.hostname)
+        or (parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost"))
+    ):
+        raise SdkError(f"{where} must be an https URL, not {value!r}")
+    return parts.geturl()
+
+
+def parse_package(path: str, entry: object) -> Package:
+    if not PATH_RE.fullmatch(path):
+        raise SdkError(f"{path!r} is not an SDK package path")
+    if not isinstance(entry, dict):
+        raise SdkError(f"{path}: not an object")
+    unknown = sorted(set(entry) - {"version", "url", "links", *CHECKSUMS})
+    if unknown:
+        raise SdkError(f"{path}: unknown fields {unknown}")
+    version = entry.get("version")
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+(\.[0-9]+)*(-[0-9]+)?", version):
+        raise SdkError(f"{path}: version must be the package's revision, such as \"37.0.3\"")
+    checksums: dict[str, str] = {}
+    for algorithm, length in CHECKSUMS.items():
+        value = entry.get(algorithm)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not re.fullmatch(rf"[0-9a-f]{{{length}}}", value):
+            raise SdkError(f"{path}: {algorithm} is not {length} hex digits")
+        checksums[algorithm] = value
+    if not checksums:
+        raise SdkError(f"{path}: needs a sha256 or a sha1")
+    links = entry.get("links", [])
+    if not isinstance(links, list) or not all(isinstance(one, str) and LINK_RE.fullmatch(one) for one in links):
+        raise SdkError(f"{path}: links must be a list of paths below the SDK root, such as cmdline-tools/latest")
+    return Package(path, version, checked_url(entry.get("url"), f"{path}: url"), checksums, tuple(links))
+
+
+def load_list(path: Path) -> tuple[str, dict[str, Package]]:
+    """(the repository's base URL, its packages by path) of the list at `path`."""
+    try:
+        data: object = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise SdkError(f"cannot read {path}: {error.strerror}") from error
+    except ValueError as error:
+        raise SdkError(f"{path} is not valid JSON: {error}") from error
+    if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("packages"), dict):
+        raise SdkError(f'{path} must be an object with "schema": 1 and "packages"')
+    base = checked_url(data.get("repository"), f"{path}: repository").rstrip("/") + "/"
+    return base, {str(name): parse_package(str(name), entry) for name, entry in data["packages"].items()}
+
+
+# ---- Google's manifest ------------------------------------------------------------------------------
+
+
+def manifest_url(base: str, path: str) -> str:
+    """The manifest that lists a package: a system image's tag has its own, the rest share one."""
+    parts = path.split(";")
+    if parts[0] == "system-images" and len(parts) == 4:
+        return f"{base}sys-img/{parts[2]}/sys-img2-3.xml"
+    return f"{base}repository2-3.xml"
+
+
+def tag(element: str, name: str) -> str:
+    found = re.search(rf"<{name}>\s*([^<]*?)\s*</{name}>", element)
+    return found.group(1) if found else ""
+
+
+def revision_of(element: str) -> str:
+    """`37.0.3`, or `38.0.0-2` for a preview: how a package element writes its revision, on one line."""
+    block = element.partition("<revision>")[2].partition("</revision>")[0]
+    numbers = [text for name in ("major", "minor", "micro") if (text := tag(block, name))]
+    preview = tag(block, "preview")
+    return ".".join(numbers) + (f"-{preview}" if preview else "")
+
+
+def revision_xml(version: str) -> str:
+    numbers, _, preview = version.partition("-")
+    parts = [*zip(("major", "minor", "micro"), numbers.split("."), strict=False)]
+    parts += [("preview", preview)] if preview else []
+    return "<revision>" + "".join(f"<{name}>{value}</{name}>" for name, value in parts) + "</revision>"
+
+
+def same_revision(one: str, other: str) -> bool:
+    """Trailing zeros do not count (24.0 is 24), and a preview is `38.0.0-2` in a manifest, `38.0.0 rc2` in a zip."""
+    numbers = [re.sub(r"( 0)+$", "", " ".join(re.findall(r"[0-9]+", text))) for text in (one, other)]
+    return numbers[0] == numbers[1]
+
+
+def element_of(manifest: str, package: Package) -> str:
+    """The manifest's element for the package. Google drops a version from the manifest when a newer one
+    replaces it, and keeps its zip: then the element is the most stable one of the same package, with its
+    revision set to the listed one."""
+    found = [
+        match.group(0)
+        for match in re.finditer(r'<remotePackage path="([^"]*)"[^>]*>.*?</remotePackage>', manifest, re.DOTALL)
+        if match.group(1) == package.path
+    ]
+    if not found:
+        raise SdkError(f"{package.path}: Google's manifest no longer lists this package")
+    for element in found:
+        if same_revision(revision_of(element), package.version):
+            return element
+    channel = re.compile(r'<channelRef ref="channel-([0-9]+)"')
+    element = min(found, key=lambda one: int(match.group(1)) if (match := channel.search(one)) else 0)
+    print(f"{package.path}: Google's manifest lists {revision_of(element)} now, not {package.version}; using its entry")
+    return re.sub(r"<revision>.*?</revision>", revision_xml(package.version), element, count=1, flags=re.DOTALL)
+
+
+def license_of(manifest: str, element: str, package: Package) -> tuple[License, str]:
+    """The licence a package's element names, and that licence's own element."""
+    ref = re.search(r'<uses-license ref="([A-Za-z0-9._-]+)"', element)
+    if ref is None:
+        raise SdkError(f"{package.path}: Google's manifest names no licence for it")
+    found = re.search(rf'<license id="{re.escape(ref.group(1))}"[^>]*>(.*?)</license>', manifest, re.DOTALL)
+    if found is None:
+        raise SdkError(f"{package.path}: licence {ref.group(1)} is not in Google's manifest")
+    return License(ref.group(1), html.unescape(found.group(1))), found.group(0)
+
+
+def package_xml(manifest: str, element: str, license_element: str) -> str:
+    """What sdkmanager writes when it installs a package: the element as a localPackage, with no channel and no
+    archives, and its licence. The zips carry no such file, and sdkmanager then calls the package `unknown`."""
+    root = re.search(r"<[A-Za-z-]+:sdk-[a-z-]+\s([^>]*)>", manifest)
+    if root is None:
+        raise SdkError("Google's answer is not an SDK repository manifest")
+    names = dict(re.findall(r'xmlns:([A-Za-z0-9-]+)="([^"]*)"', root.group(1)))
+    names.setdefault("common", COMMON_NS)
+    body = re.sub(r"\s*<channelRef[^>]*/>", "", element)
+    body = re.sub(r"\s*<archives>.*?</archives>", "", body, flags=re.DOTALL)
+    body = re.sub(r"^<remotePackage ([^>]*)>", r'<localPackage \1 obsolete="false">', body)
+    body = body.replace("</remotePackage>", "</localPackage>")
+    declared = " ".join(f'xmlns:{name}="{uri}"' for name, uri in sorted(names.items()))
+    return (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<common:repository {declared}>\n'
+        f"  {license_element}\n  {body}\n</common:repository>\n"
+    )
+
+
+# ---- the SDK on disk ----------------------------------------------------------------------------------
+
+
+def installed_version(directory: Path) -> str | None:
+    """The version at `directory` as its package.xml says, or None. The package.xml goes in before the directory
+    is moved into place, so a package that has one is whole."""
+    try:
+        text = (directory / "package.xml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return revision_of(text.partition("<localPackage")[2]) or None
+
+
+def is_accepted(sdk: Path, licence: License) -> bool:
+    try:
+        return licence.digest in (sdk / "licenses" / licence.name).read_text(encoding="utf-8").split()
+    except OSError:
+        return False
+
+
+def accept(sdk: Path, licence: License) -> None:
+    """Record the acceptance where sdkmanager and Gradle look for it."""
+    path = sdk / "licenses" / licence.name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n{licence.digest}")
+
+
+def set_links(sdk: Path, package: Package) -> None:
+    target = package.directory(sdk)
+    for name in package.links:
+        link = sdk / name
+        wanted = os.path.relpath(target, link.parent)
+        if link.is_symlink():
+            if os.readlink(link) == wanted:
+                continue
+            link.unlink()
+        elif link.exists():
+            raise SdkError(f"{link} is not a link, so it is left alone: move it away, or drop it from `links`")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(wanted)
+        print(f"{name} -> {wanted}")
+
+
+# ---- downloads -----------------------------------------------------------------------------------------
+
+
+def read_url(url: str) -> str:
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                data: bytes = response.read()
+            return data.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            if attempt == ATTEMPTS or isinstance(error, (urllib.error.HTTPError, UnicodeDecodeError)):
+                raise SdkError(f"cannot read {url}: {error}") from error
+    raise AssertionError("unreachable")
+
+
+def download(package: Package, target: Path) -> None:
+    """The package's zip at `target`, every listed checksum verified."""
+    for attempt in range(1, ATTEMPTS + 1):
+        digests = {name: hashlib.new(name) for name in package.checksums}
+        try:
+            with urllib.request.urlopen(package.url, timeout=60) as response, target.open("wb") as handle:
+                expected = response.headers.get("Content-Length")
+                size = 0
+                while chunk := response.read(1 << 20):
+                    handle.write(chunk)
+                    size += len(chunk)
+                    for digest in digests.values():
+                        digest.update(chunk)
+            if expected is not None and size != int(expected):
+                raise OSError(f"the connection ended after {size} of {expected} bytes")
+            break
+        except OSError as error:
+            if attempt == ATTEMPTS or isinstance(error, urllib.error.HTTPError):
+                raise SdkError(f"{package.path}: cannot download {package.url}: {error}") from error
+    for name, digest in digests.items():
+        if digest.hexdigest() != package.checksums[name]:
+            raise SdkError(
+                f"{package.path}: {package.url} has {name} {digest.hexdigest()}, the list says "
+                f"{package.checksums[name]}: not installed"
+            )
+
+
+def unpack(package: Package, archive: Path, into: Path) -> Path:
+    """The package's own directory, unpacked. A zip of one directory is that directory, as sdkmanager has it.
+    `unzip` rather than Python's zipfile, which drops file modes and symbolic links."""
+    done = subprocess.run(["unzip", "-q", str(archive), "-d", str(into)], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise SdkError(f"{package.path}: unzip failed: {done.stderr.strip() or done.stdout.strip()}")
+    entries = list(into.iterdir())
+    top = entries[0] if len(entries) == 1 and entries[0].is_dir() and not entries[0].is_symlink() else into
+    try:
+        properties = (top / "source.properties").read_text(encoding="utf-8")
+    except OSError as error:
+        raise SdkError(f"{package.path}: its zip has no source.properties, so it is not an SDK package") from error
+    found = re.search(r"^Pkg\.Revision\s*=\s*(.*?)\s*$", properties, re.MULTILINE)
+    revision = found.group(1) if found else ""
+    if not same_revision(revision, package.version):
+        raise SdkError(f"{package.path}: its zip is version {revision or 'unknown'}, the list says {package.version}")
+    return top
+
+
+def install(package: Package, xml: str, sdk: Path) -> None:
+    print(f"{package.path} {package.version}: downloading {package.url}", flush=True)
+    target = package.directory(sdk)
+    with tempfile.TemporaryDirectory(dir=sdk, prefix=".install-") as name:
+        work = Path(name)
+        download(package, work / "package.zip")
+        (work / "new").mkdir()
+        top = unpack(package, work / "package.zip", work / "new")
+        (top / "package.xml").write_text(xml, encoding="utf-8")
+        top.chmod(0o755)  # mkdtemp's and an archive's own mode must not keep other users out
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            target.rename(work / "old")
+        top.rename(target)
+    print(f"{package.path} {package.version}: in {target}")
+
+
+# ---- the command ----------------------------------------------------------------------------------------
+
+
+def default_sdk(environment: Mapping[str, str]) -> Path:
+    named = environment.get("ANDROID_HOME") or environment.get("ANDROID_SDK_ROOT")
+    return Path(named) if named else Path.home() / ".android" / "sdk"
+
+
+def chosen(packages: Mapping[str, Package], names: Sequence[str]) -> list[Package]:
+    unknown = [name for name in names if name not in packages]
+    if unknown:
+        raise SdkError(f"not on the list: {', '.join(unknown)} (it has {', '.join(packages)})")
+    return [package for name, package in packages.items() if not names or name in names]
+
+
+def run(arguments: argparse.Namespace) -> int:
+    base, packages = load_list(arguments.packages)
+    sdk: Path = arguments.sdk.absolute()
+    wanted = chosen(packages, arguments.package)
+    have = {package.path: installed_version(package.directory(sdk)) for package in wanted}
+    if arguments.list:
+        for package in wanted:
+            print(f"{package.path} {package.version} {'installed ' + found if (found := have[package.path]) else 'missing'}")
+        return 0
+    missing = []
+    for package in wanted:
+        found = have[package.path]
+        if found is not None and same_revision(found, package.version):
+            print(f"{package.path} {package.version}: already installed")
+        else:
+            missing.append(package)
+
+    # Every licence before the first download: a refusal leaves nothing behind.
+    manifests: dict[str, str] = {}
+    documents: dict[str, str] = {}
+    licences: dict[License, list[str]] = {}
+    for package in missing:
+        url = manifest_url(base, package.path)
+        if url not in manifests:
+            manifests[url] = read_url(url)
+        element = element_of(manifests[url], package)
+        licence, license_element = license_of(manifests[url], element, package)
+        documents[package.path] = package_xml(manifests[url], element, license_element)
+        licences.setdefault(licence, []).append(package.path)
+    refused = [licence for licence in licences if not arguments.accept_licenses and not is_accepted(sdk, licence)]
+    if refused:
+        for licence in refused:
+            print(f"---- {licence.name}, for {', '.join(licences[licence])} ----\n\n{licence.text.strip()}\n")
+        print(
+            "android-sdk-install: nothing was downloaded. These packages come from Google under the licence above "
+            f"({', '.join(licence.name for licence in refused)}). If you accept it, run this again with --accept-licenses.",
+            file=sys.stderr,
+        )
+        return REFUSED
+    if missing:
+        sdk.mkdir(parents=True, exist_ok=True)
+    for licence, names in licences.items():
+        if not is_accepted(sdk, licence):
+            accept(sdk, licence)
+        print(f"licence {licence.name} accepted, for {', '.join(names)}")
+    for package in missing:
+        install(package, documents[package.path], sdk)
+    for package in wanted:
+        set_links(sdk, package)
+    return 0
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="android-sdk-install",
+        description="Install the Android SDK packages a JSON list pins, downloaded from Google to this machine.",
+    )
+    parser.add_argument("--packages", type=Path, default=DEFAULT_LIST, metavar="FILE", help=f"default {DEFAULT_LIST}")
+    parser.add_argument("--sdk", type=Path, default=default_sdk(os.environ), metavar="DIR", help="default %(default)s")
+    parser.add_argument("--accept-licenses", action="store_true", help="you have read the licences and accept them")
+    parser.add_argument("--list", action="store_true", help="print the list and what is installed, then stop")
+    parser.add_argument("package", nargs="*", metavar="PACKAGE", help="install only these packages of the list")
+    try:
+        return run(parser.parse_args(argv))
+    except (SdkError, OSError) as error:
+        print(f"android-sdk-install: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    if sys.argv[0].startswith(HOOKS):
+        installed = Path("/usr/local/bin/android-sdk-install")
+        shutil.copyfile(sys.argv[0], installed)
+        installed.chmod(0o755)
+        sys.exit(0)
+    sys.exit(main(sys.argv[1:]))
