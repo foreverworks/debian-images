@@ -1,7 +1,7 @@
 {
   "debian_snapshots": {
-    "debian": "20261124T202946Z",
-    "debian-security": "20261125T021308Z"
+    "debian": "20261219T084158Z",
+    "debian-security": "20261218T232259Z"
   },
   "inputs": {
     "actions-runner": {
@@ -35,7 +35,7 @@
       "description": "The baseline snapshot: apt sources written into images that ask for them point here.",
       "sha256": "bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870",
       "url": "https://snapshot.debian.org/archive/debian/{version}/dists/trixie/InRelease",
-      "version": "20261124T202946Z"
+      "version": "20261218T204649Z"
     },
     "debian-image-factory": {
       "datasource": "github-releases",
