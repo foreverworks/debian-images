@@ -105,6 +105,9 @@ start() { # <seconds> <flag>...: start the device and wait for Android
   done
   echo "$name: booted in $((SECONDS - begun)) s"
 }
+# The emulator kills itself 20 s after it is asked to stop, also while it still saves the snapshot (gigabytes of the
+# device's memory, on a busy disk). It gets nearly all the time that stop waits for it.
+export ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL=${ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL:-170}
 stop() { # a clean stop; it saves the snapshot, unless the device was started with -no-snapshot-save
   local begun=$SECONDS
   "$adb" -s emulator-5554 emu kill < /dev/null > /dev/null
