@@ -32,8 +32,8 @@ Non-goals:
   carries an interim glue script that is marked as such and removed when the factory catches up.
 - **No images for Node.js lines before they reach LTS** (the Current phase), no application images and no variants (slim,
   alpine, with build tools). Every image has to be worth auditing, and each one costs a nightly build.
-- **No byte-for-byte reproducibility promise.** The inputs are reproducible; the output digest is not
-  promised to be.
+- **No promise that you get the same bytes.** The factory's builds are deterministic, and the release depends on it
+  for `core` (section 6), but nobody promises that a build on another machine gives the published digest.
 - **No own signing keys.** Signing is keyless, through the workflow's OIDC identity.
 
 ## 2. Images and why these
@@ -141,7 +141,7 @@ bytes. The `.pyz` is the only code that runs the build, so its checksum is the r
 tag for readers and the digest for the machine:
 
 ```
-ghcr.io/foreverworks/debian-image-factory-builder:v0.9.0@sha256:024329d6...e73e2
+ghcr.io/foreverworks/debian-image-factory-builder:v<version>@sha256:<64 hex>
 ```
 
 `scripts/policy.py` checks that its tag equals the factory version in the lock, so one pull request moves

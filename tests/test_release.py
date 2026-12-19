@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import test_families as fixtures
 
@@ -35,6 +36,11 @@ echo "oras $*" >> "$CALLS"
 """
 GH = """#!/bin/sh
 echo "gh $*" >> "$CALLS"
+if [ "$1 $2" = "release view" ]; then
+  [ -z "${GH_DOWN:-}" ] || { echo "HTTP 502" >&2; exit 1; }
+  echo core.tar.gz
+  [ -z "${HELD_INDEX:-}" ] || echo images.json
+fi
 if [ "$1 $2" = "release download" ]; then
   [ -n "${HELD_INDEX:-}" ] || exit 1
   while [ "$#" -gt 0 ]; do
@@ -233,6 +239,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("differs", output)
         self.assertEqual([c for c in calls if c.startswith(("oras", "gh release upload"))], [])
+
+    def test_assets_that_cannot_be_listed_stop_before_anything_is_uploaded(self) -> None:
+        with mock.patch.dict(os.environ, {"GH_DOWN": "1"}):
+            code, calls, output = self.release()
+        self.assertEqual(code, 1)
+        self.assertIn("could not be listed", output)
+        self.assertEqual([c for c in calls if c.startswith(("oras", "gh release upload", "cosign sign-blob"))], [])
 
     def test_without_a_release_only_the_oci_images_go(self) -> None:
         code, calls, output = self.release(release="")

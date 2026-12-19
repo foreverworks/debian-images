@@ -170,21 +170,23 @@ cosign verify ghcr.io/foreverworks/node@sha256:<digest> \
 
 ### 2. The records
 
-The factory that builds the images also checks them. Download its `.pyz`, check it, and run it from a
-checkout of this repository at the release tag (v0.1.0 here, and the factory is v0.6.3):
+The factory that builds the images also checks them. Run these from a checkout of this repository at the
+release tag: its `lock.json` names the factory's version, address and sha256.
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/foreverworks/debian-images
+git clone --depth 1 --branch <tag> https://github.com/foreverworks/debian-images
 cd debian-images
-base=https://github.com/foreverworks/debian-image-factory/releases/download/v0.6.3
-curl -fsSLO $base/debian-image-factory-0.6.3.pyz
-curl -fsSLO $base/debian-image-factory-0.6.3.pyz.sigstore.json
-sha256sum debian-image-factory-0.6.3.pyz   # a2dab6168fd098e19c7b3aba6b3029c25f9e770484b47b1fcc1158d2e5965c62, the sha256 in lock.json
-cosign verify-blob debian-image-factory-0.6.3.pyz \
-  --bundle debian-image-factory-0.6.3.pyz.sigstore.json \
+{ read -r version; read -r url; read -r sha256; } <<EOF
+$(python3 scripts/lockpin.py lock.json debian-image-factory)
+EOF
+curl -fsSLO "$url"
+curl -fsSLO "$url.sigstore.json"
+echo "$sha256  debian-image-factory-$version.pyz" | sha256sum --check
+cosign verify-blob "debian-image-factory-$version.pyz" \
+  --bundle "debian-image-factory-$version.pyz.sigstore.json" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/foreverworks/debian-image-factory/.github/workflows/release.yml@refs/tags/v0.6.3
-python3 debian-image-factory-0.6.3.pyz verify \
+  --certificate-identity "https://github.com/foreverworks/debian-image-factory/.github/workflows/release.yml@refs/tags/v$version"
+python3 "debian-image-factory-$version.pyz" verify \
   oci://ghcr.io/foreverworks/node@sha256:<digest> \
   --pull --require-checks --lock lock.json --definition factory.toml
 ```
@@ -226,19 +228,18 @@ records are DSSE envelopes of in-toto Statements; `oras pull` fetches them if yo
 
 Two limits are worth knowing:
 
-- **The records are unsigned for now.** The release publishes them
-  without a signature, and the registry's authentication is what protects them. What is signed today is
-  the image manifest digest. Signing the records too is not switched on yet
+- **The records of the OCI images are unsigned.** For them the signature is on the image's manifest digest, and the
+  registry's authentication protects the records. The records of the files of a release (core, the Incus
+  images, the installer and the OS root) are signed, and so is `images.json`
   ([DESIGN.md, section 7](DESIGN.md#7-signing-and-records)).
-- **The images are not promised to be byte-for-byte reproducible.** The build is deterministic in its
-  inputs: the same lock gives the same package set, and a test checks it. A second build is not
-  promised to give the same digest. The identity tag says "same inputs", and the digest says "these
-  bytes".
+- **The same bytes are not promised.** The same lock gives the same package set, and the factory's builds are
+  deterministic, but nobody promises that a build on your machine gives the published digest. The identity tag
+  says "same inputs", and the digest says "these bytes".
 
 SLSA Build L1 means the provenance exists and says what the build used. Build L2 needs a build platform
 that generates and signs the provenance on its own, and L3 needs a hardened, isolated platform. The
 factory's own wording is in its
-[DESIGN, section 8.3](https://github.com/foreverworks/debian-image-factory/blob/v0.8.0/DESIGN.md).
+[DESIGN, section 8.3](https://github.com/foreverworks/debian-image-factory/blob/main/DESIGN.md).
 
 ## What you can check, and where it comes from
 
@@ -312,7 +313,7 @@ scripts/factory verify out/node-26-trixie-amd64-*.oci --require-checks --lock lo
 else to it. The commands above build and test every image on your machine, but the checks of some images need a
 host of their own: Incus images are tested on an Incus host, and the installer and the OS root are booted in QEMU.
 CI and the release therefore build each family of images on a runner set up for it. `scripts/images.py families`
-lists the families, and `scripts/images.py family NAME` the images of one, to give `fetch` and `build` as `--image`. The factory's [command line reference](https://github.com/foreverworks/debian-image-factory/blob/v0.8.0/DESIGN.md)
+lists the families, and `scripts/images.py family NAME` the images of one, to give `fetch` and `build` as `--image`. The factory's [command line reference](https://github.com/foreverworks/debian-image-factory/blob/main/DESIGN.md)
 (section 9.1) lists every option. The factory builds everything from this repository's definition, and
 nothing here runs a package script on your machine outside the builder container.
 

@@ -171,8 +171,12 @@ fi
 if [ -n "$release_repo" ]; then
   python3 "$here/images.py" index --tag "$release_tag" --lock "$lock" --definition "$definition" \
     --registry "$registry" "$@" > "$work/images.json"
-  mkdir "$work/held"
-  if gh release download "$release_tag" --repo "$release_repo" --pattern images.json --dir "$work/held" > /dev/null 2>&1; then
+  # The list of assets has to be read: a call that fails must stop the run, never pass for "not there yet".
+  gh release view "$release_tag" --repo "$release_repo" --json assets --jq '.assets[].name' > "$work/assets" ||
+    { echo "release: the assets of $release_tag could not be listed" >&2; exit 1; }
+  if grep -qx images.json "$work/assets"; then
+    mkdir "$work/held"
+    gh release download "$release_tag" --repo "$release_repo" --pattern images.json --dir "$work/held"
     cmp -s "$work/held/images.json" "$work/images.json" ||
       { echo "release: $release_tag already holds an images.json that differs from this build's: nothing was overwritten" >&2; exit 1; }
     echo "release: images.json is already on $release_tag"
@@ -184,7 +188,7 @@ if [ -n "$release_repo" ]; then
         { echo "release: the signature of images.json does not verify for $signer" >&2; exit 1; }
       gh release upload "$release_tag" "$work/images.json.sigstore.json" --repo "$release_repo" --clobber
     fi
-    gh release upload "$release_tag" "$work/images.json" --repo "$release_repo" --clobber
+    gh release upload "$release_tag" "$work/images.json" --repo "$release_repo"
     echo "release: images.json is on $release_tag, the release is complete"
   fi
 fi

@@ -17,7 +17,9 @@ visudo -cf /etc/sudoers.d/90-runner
 # each instance registers itself (config.sh), and the image must hold no registration.
 home=/home/runner/actions-runner
 chown -R runner:runner /home/runner
-[ ! -e "$home/.runner" ] && [ ! -e "$home/.credentials" ]
+for registration in .runner .credentials .credentials_rsaparams; do
+  if [ -e "$home/$registration" ]; then echo "runner.sh: the image holds a runner registration: $registration" >&2; exit 1; fi
+done
 "$home/bin/Runner.Listener" --version   # its libraries are all there
 
 # Tailscale's client is here for the jobs that join a network, and a job that does runs its own tailscaled.
