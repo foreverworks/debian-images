@@ -150,6 +150,7 @@ lists what the images contain, and these are files the images do not contain. Th
 - The unit tests run the tools against a local server and a stand-in SDK.
 - In a plain Debian 13 container with the same packages and files, the tools installed the default lists from Google
   and Maestro from its release page; `sdkmanager` and Maestro ran, and Android 37.2 booted without acceleration.
-- A snapshot that loads has not been seen yet. Without `/dev/kvm` the emulator saved one and then failed to load
-  it, which `android-avd-create` reported as the failure it is. It has to be run on a machine with `/dev/kvm`.
-- Neither image has been booted in Incus by this repository's checks.
+- In the same container with `/dev/kvm`, on 8 cores, `android-avd-create` made a device with the default system image
+  (Android 37.2) and its snapshot loaded: 84 seconds for the cold boot, 35 from the snapshot. Without `/dev/kvm` the
+  emulator saves a snapshot it then cannot load, which the tool reports as the failure it is.
+- This repository's CI boots both images in Incus, without the SDK in them.
