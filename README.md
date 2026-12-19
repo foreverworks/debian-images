@@ -4,14 +4,13 @@ Pull a minimal Debian 13 (trixie) or Node.js (22, 24 or 26) base image from `ghc
 pin it by digest in your `FROM` line, and check, from the image alone, which packages are inside,
 what they were built from and what was tested.
 
-> **Latest release: v0.1.0**, published on 2026-11-22. It is the only release so far. The workflows
-> that turn a new Debian snapshot or Node.js version into a release are in this repository and running,
-> but no update has gone through them yet (see [How updates arrive](#how-updates-arrive)).
+> **First release of this repository: v0.2.0**, published on 2026-12-19. The newest one is under
+> [Releases](https://github.com/foreverworks/debian-images/releases); a release named `stage2-<hex>` is a part of the
+> installer, not a version.
 
 > **This repository succeeds `debian-oci-images`.** It builds the same `debian` and `node` images from the
-> same history (the tags `v0.1.0` and later are carried over) and adds Incus container images, so it is a
-> catalog of generic Debian images rather than of OCI images only. While it is private its workflows do not
-> run: every job is gated on the repository being public, until the switch from `debian-oci-images` is decided.
+> same history (the tags `v0.1.0` to `v0.1.4` are carried over) and adds Incus container images, an installer and an
+> OS root, so it is a catalog of generic Debian images rather than of OCI images only.
 
 ## Who it is for
 
@@ -29,8 +28,7 @@ Use Docker Hub's official [`debian`](https://hub.docker.com/_/debian) or
 - a Node.js line this project does not carry, such as the Current line (27, in alpha) or one that has
   reached its end of life;
 - another Debian release, such as bookworm;
-- a project with a long track record and a large maintainer team. This one is young and has one
-  release.
+- a project with a long track record and a large maintainer team. This one is young.
 
 ## What you need
 
@@ -45,7 +43,7 @@ Use Docker Hub's official [`debian`](https://hub.docker.com/_/debian) or
 ```sh
 docker pull ghcr.io/foreverworks/node:26
 docker run --rm ghcr.io/foreverworks/node:26 node --version
-# v26.13.1
+# v26.15.1
 
 docker run --rm ghcr.io/foreverworks/debian:13 cat /etc/os-release
 # PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
@@ -63,23 +61,23 @@ with `oras resolve`:
 
 ```sh
 docker buildx imagetools inspect ghcr.io/foreverworks/node:26 --format '{{.Manifest.Digest}}'
-# sha256:dc55ea94c04ec98e231340ade2174bbf3a95fc6682d5323c3cfb3da38f066fd0
+# sha256:4b6348804312d2bb6e0b97893e350fdbb3e152748814d9ebd0c945ba0b55f2e4
 ```
 
-The digests of release v0.1.0, as the registry held them on 2026-11-23:
+The digests of release v0.2.0 (every release lists its own in its `images.json`):
 
 | Image | Digest |
 |---|---|
-| `ghcr.io/foreverworks/debian:13` | `sha256:d0afc5fc4678a6bd3ea206abcadbd1664d32397322732795a1737609168c0ab0` |
-| `ghcr.io/foreverworks/node:26` | `sha256:dc55ea94c04ec98e231340ade2174bbf3a95fc6682d5323c3cfb3da38f066fd0` |
-| `ghcr.io/foreverworks/node:24` | `sha256:fa9faffbbbdec8755287d209b61763b3c9a877f6e09408b314087657ee244070` |
-| `ghcr.io/foreverworks/node:22` | `sha256:c1731b13bede2f569813af5e1c78360c2ad074bbd759205e20bfd23db0e533c5` |
+| `ghcr.io/foreverworks/debian:13` | `sha256:e1e0d92eaa83072a6859673db9ac016efbbece3ba57c7a4fe774f316e8910e09` |
+| `ghcr.io/foreverworks/node:26` | `sha256:4b6348804312d2bb6e0b97893e350fdbb3e152748814d9ebd0c945ba0b55f2e4` |
+| `ghcr.io/foreverworks/node:24` | `sha256:6df65b973916598331a0e34fb6bf388fa6cec50adfaeff2305daf3d7ab8a6611` |
+| `ghcr.io/foreverworks/node:22` | `sha256:807fe4b36e307153c1555d6d419240fc3ca31ecfea1058917fb1c06eb55d61ce` |
 
 Put the digest after the tag in your Dockerfile. Docker uses the digest and ignores the tag, which is
 only a label for the people who read the file:
 
 ```dockerfile
-FROM ghcr.io/foreverworks/node:26@sha256:dc55ea94c04ec98e231340ade2174bbf3a95fc6682d5323c3cfb3da38f066fd0
+FROM ghcr.io/foreverworks/node:26@sha256:4b6348804312d2bb6e0b97893e350fdbb3e152748814d9ebd0c945ba0b55f2e4
 
 # The package lists are empty in the image: run apt-get update before an install.
 RUN apt-get update \
@@ -100,8 +98,8 @@ request when a new release moves the tag to another digest.
 
 | Image | Tags |
 |---|---|
-| `debian` | `13`, `trixie`, `latest`, and `13-<debian>-<security>` for the two Debian snapshots it was built at: the main archive's first, then the security archive's (`13-20261121T203158Z-20261121T005332Z`) |
-| `node` | `<major>` (`26`), `<version>` (`26.13.1`), `<major>-trixie`, `<version>-trixie`. The newest LTS line also has `lts` and `latest` |
+| `debian` | `13`, `trixie`, `latest`, and `13-<debian>-<security>` for the two Debian snapshots it was built at: the main archive's first, then the security archive's (`13-20261219T084158Z-20261218T232259Z`) |
+| `node` | `<major>` (`26`), `<version>` (`26.15.1`), `<major>-trixie`, `<version>-trixie`. The newest LTS line also has `lts` and `latest` |
 | every image | `identity-<64 hex>`: the factory's own tag, derived from every input of the build |
 
 Tags move only when a release is published, and only to builds whose required checks all passed. Tags
@@ -132,7 +130,7 @@ problem.
 ## What is in the image, and what is not
 
 **`debian`** is Debian 13 reduced to what `apt` needs, plus `ca-certificates` and `tzdata`: 72 Debian
-packages in one layer of about 114 MB. It includes `bash`, `apt`, `perl`, `tar` and `gzip`. It sets
+packages in one layer of about 124 MB. It includes `bash`, `apt`, `perl`, `tar` and `gzip`. It sets
 `LANG=C.UTF-8` and starts `/bin/bash`. Its `apt` sources are Debian's main archive, `trixie-updates` and
 `trixie-security`, with the package lists left out, so run `apt-get update` first.
 
@@ -199,9 +197,9 @@ definition requires has a passing result. It names every problem it finds and ex
 short summary and exits 0. For `node:26` it printed:
 
 ```
-oci://ghcr.io/foreverworks/node@sha256:dc55...fd0: verified
-  node-26 identity bf7e097f...b798: 10 records (1 provenance, 1 SBOM, 8 test results)
-  lock.json sha256:4e8d1abae496ea4389e6e9bf2876cd01fd9d12bb5ff493df8639012fd5bd14e0
+oci://ghcr.io/foreverworks/node@sha256:4b63...f2e4: verified
+  node-26 identity 9615403d...e58d: 10 records (1 provenance, 1 SBOM, 8 test results)
+  lock.json sha256:33efd2e4103eda8bb7cb1d15f21a95adde146cc05302bdfc39854b4433dd7c0a
   required checks all passing: ancestry, locked-inputs, no-build-snapshot, no-machine-identity, oci-run, package-set, sbom-complete, two-clones
 ```
 
@@ -287,9 +285,8 @@ Between a fix and a release, the images you already pulled are unchanged. When a
 the tags move and your pinned digest stays: update the pin to take the new image. You can watch this
 repository's releases on GitHub (Watch, Custom, Releases) to hear about each one.
 
-What has run so far: release v0.1.0 was tagged by hand. The hourly check, the pull requests and the
-automatic release were added after it, and no update has yet gone through them, so none has been
-measured. [DESIGN.md, section 6](DESIGN.md#6-workflows) has the details.
+The first release made here, v0.2.0, was tagged by hand; a later one follows a merge that changes an input.
+[DESIGN.md, section 6](DESIGN.md#6-workflows) has the details.
 
 ## Build it yourself
 
@@ -393,6 +390,14 @@ incus launch debian-images/base my-instance
 ```
 
 The image carries the factory's cloud-init templates, so `incus launch ... --config cloud-init.user-data="$(cat user-data.yaml)"` reaches cloud-init.
+
+An Ubuntu host with AppArmor's restrictions on unprivileged user namespaces stops systemd in a container from
+signalling and tracing its own services, and the instance never finishes its boot. Turn both off on such a host, as
+this repository's CI does on GitHub's Ubuntu runners (a Debian host has neither):
+
+```sh
+sudo sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0 kernel.apparmor_restrict_unprivileged_userns=0
+```
 
 ### Use the installer kit
 

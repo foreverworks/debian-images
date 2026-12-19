@@ -6,11 +6,10 @@ see the [README](README.md). The factory that does the building is
 [debian-image-factory](https://github.com/foreverworks/debian-image-factory), at the release `lock.json`
 pins (section 4); its sections are cited as "factory DESIGN n".
 
-**Status.** Built and live: the four images (`debian`, `node` 22, 24 and 26) published by release v0.1.0
-with their SBOM, provenance and test records and a signature on every image digest; the hourly Debian
-snapshot check, the Renovate pull requests that merge themselves, and the release that follows a merge
-(section 6). Not built: arm64 images, signed records and releases that reuse images (sections 8 and 9).
-Release v0.1.0 was tagged by hand and no update has been released automatically yet.
+**Status.** Built and live: release v0.2.0, the first of this repository, with the OCI images (`debian`, `node` 22, 24
+and 26), the Incus images, the installer and the OS root, their SBOM, provenance and test records and their
+signatures; the hourly Debian snapshot check, the Renovate pull requests that merge themselves, and the release that
+follows a merge (section 6). Not built: arm64 images and releases that reuse images (sections 8 and 9).
 
 ## 1. Purpose and non-goals
 
@@ -494,7 +493,7 @@ same bytes is left alone, one with other bytes stops the run, and records are on
 leaves an `images.json` that is already on the release if it is the same, and stops if it is different, so a
 release that is complete is not changed.
 
-The first release, v0.1.0, was tagged by hand; every later one follows a merge (above). A merge releases when a
+The first release of this repository, v0.2.0, was tagged by hand; every later one follows a merge (above). A merge releases when a
 file the images are built from changed since the newest release: `lock.json`, `factory.toml`, `builder.ref`, and
 every `files` directory and `hooks` file `factory.toml` names, which `scripts/release_next.py` reads from the
 definition instead of listing them, so a change to a hook script of an image is released.
