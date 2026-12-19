@@ -105,6 +105,16 @@ jobs:
         with:
           family: ${{ matrix.family }}
 
+      # A run started by hand keeps what it built for three days, so a person can look into the images (a scan
+      # of their files, a boot elsewhere) before a release publishes the same recipe.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        with:
+          name: images-${{ matrix.family }}
+          path: work/out
+          retention-days: 3
+          if-no-files-found: error
+
   # The one check the ruleset `protect main` requires for the images. It fails unless every family
   # succeeded: a family that failed, was cancelled or was skipped (the matrix job failed) is not a pass.
   images:
