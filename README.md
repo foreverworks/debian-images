@@ -301,7 +301,7 @@ with no network, using Debian's own tools from a pinned snapshot.
 git clone https://github.com/foreverworks/debian-images
 cd debian-images
 scripts/factory install                 # downloads the pinned factory and checks its sha256
-scripts/factory plan --out plan.json    # which images need building: on a first run, all five (core, debian, node-22, -24, -26)
+scripts/factory plan --out plan.json    # which images need building: on a first run, all of them
 scripts/factory fetch plan.json         # downloads and verifies every input
 scripts/factory build plan.json --out out/   # in the builder that builder.ref pins by digest
 scripts/factory test out/               # runs the built-in checks on every image
@@ -309,7 +309,10 @@ scripts/factory verify out/node-26-trixie-amd64-*.oci --require-checks --lock lo
 ```
 
 `scripts/factory` refuses any factory bytes other than the ones in `lock.json`, and passes everything
-else to it. The factory's [command line reference](https://github.com/foreverworks/debian-image-factory/blob/v0.8.0/DESIGN.md)
+else to it. The commands above build and test every image on your machine, but the checks of some images need a
+host of their own: Incus images are tested on an Incus host, and the installer and the OS root are booted in QEMU.
+CI and the release therefore build each family of images on a runner set up for it. `scripts/images.py families`
+lists the families, and `scripts/images.py family NAME` the images of one, to give `fetch` and `build` as `--image`. The factory's [command line reference](https://github.com/foreverworks/debian-image-factory/blob/v0.8.0/DESIGN.md)
 (section 9.1) lists every option. The factory builds everything from this repository's definition, and
 nothing here runs a package script on your machine outside the builder container.
 
@@ -320,10 +323,108 @@ root on the host. Build on a machine, or a CI runner, that you do not mind runni
 actionlint if installed, and a lock check). It needs `shellcheck` and `mypy`, which
 `requirements-dev.txt` pins for `pip install --require-hashes`.
 
-## Incus images: base, runner and stack
+## Incus images, the installer and the OS root
 
-Three more images are built from the same Debian snapshots, as Incus container images (a metadata tarball and a
-`rootfs.squashfs`, with the factory's records), not as OCI images. None is published yet.
+Besides the OCI images, a release holds images that are not OCI images. They are built from the same Debian
+snapshots, tested by the same factory, and published as assets of the version's GitHub release
+(`https://github.com/foreverworks/debian-images/releases/tag/vX.Y.Z`), each with its records:
+
+- **Incus container images**: a metadata tarball (`<name>.incus.tar.gz`) and a root filesystem
+  (`<name>.rootfs.squashfs`), described below;
+- **the installer**: a kit, `<name>.tar`, with `kit.json`, a kernel and an initrd, to boot a machine from RAM;
+- **the OS**: the root filesystem of a Debian 13 system as one tarball, `<name>.tar.gz`;
+- **`core`**, the root filesystem every image starts from, as `core-<...>.tar.gz`.
+
+Every release also holds `images.json` and its signature `images.json.sigstore.json`: the last two files
+uploaded, so a release that has them is complete.
+
+### Pin an image by images.json
+
+`images.json` names every image of the release with its digest, its identity and either its registry reference
+or its files, each with its sha256 and size. Download it with its signature, check the signature, and read the
+image you want from it:
+
+```sh
+tag=v0.2.0
+base=https://github.com/foreverworks/debian-images/releases/download/$tag
+curl -fsSLO $base/images.json
+curl -fsSLO $base/images.json.sigstore.json
+cosign verify-blob images.json \
+  --bundle images.json.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/foreverworks/debian-images/.github/workflows/release.yml@refs/tags/$tag
+jq -r '.images[] | select(.name == "base") | .digest, (.files[].name)' images.json
+```
+
+The schema is documented in [DESIGN.md](DESIGN.md#imagesjson): `schema` 1, the `tag`, the two Debian
+`snapshots`, the `factory` version, and the `images`, sorted by name. The same bytes come out for the same
+inputs.
+
+### Verify a file image
+
+The factory checks a file image against its records as it does an OCI image, from the release. Use the factory
+`.pyz` and the `lock.json` and `factory.toml` of the release's tag, as in step 2 of [Verify](#verify), and name the
+image by the digest `images.json` gives:
+
+```sh
+python3 debian-image-factory-<version>.pyz verify \
+  github-release://foreverworks/debian-images@$tag \
+  --pull --artifact sha256:<digest> --require-checks --lock lock.json --definition factory.toml \
+  --require-signature \
+  --certificate-identity https://github.com/foreverworks/debian-images/.github/workflows/release.yml@refs/tags/$tag \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`--pull` downloads the files and their `<digest>.intoto.jsonl` records to a scratch directory and checks the bytes
+it downloaded. `--require-signature` makes every record carry a signature that verifies for this repository's release
+workflow at that tag. The records of the OCI images are not signed yet (see above).
+
+### Use an Incus image
+
+Download the two files of the image from the release, check them (above), and import them. Incus computes the
+fingerprint of the pair itself, and the fingerprint is the `digest` in `images.json`:
+
+```sh
+incus image import base-trixie-amd64-<identity16>-<fingerprint12>.incus.tar.gz \
+  base-trixie-amd64-<identity16>-<fingerprint12>.rootfs.squashfs --alias debian-images/base
+# Image imported with fingerprint: <the digest of the image in images.json, without sha256:>
+incus launch debian-images/base my-instance
+```
+
+The image carries the factory's cloud-init templates, so `incus launch ... --config cloud-init.user-data="$(cat user-data.yaml)"` reaches cloud-init.
+
+### Use the installer kit
+
+The kit is a tar file of exactly the files `kit.json` lists, in that order: `kit.json`, `vmlinuz`, then `initrd.img` (or, for a
+kit in two stages, `initrd.zst` and `stage2.squashfs`). `kit.json` gives each file's sha256 and size, and the kernel version.
+
+```sh
+mkdir kit && tar -xf <name>.tar -C kit
+sha256sum kit/vmlinuz kit/initrd.img   # as kit.json says
+```
+
+Boot it from RAM with `kexec` from a running system (`kexec --load kit/vmlinuz --initrd kit/initrd.img
+--command-line "console=ttyS0"`, then `kexec --exec`), or with QEMU (`-kernel kit/vmlinuz -initrd kit/initrd.img`).
+A kit in two stages boots the small `initrd.zst` and mounts its stage 2 from one of three places: the file on an EFI
+system partition, the release `stage2-<16 hex>` of this repository (a release you will see in the list: it is not a
+version, and it holds one file, `stage2.squashfs`), or a file pushed to the machine. The factory's
+[DESIGN, section 8.1](https://github.com/foreverworks/debian-image-factory/blob/main/DESIGN.md) says how.
+
+### Use the OS root
+
+The OS image is a PAX tar of the whole root filesystem, sorted by path, with numeric owners and times fixed to
+Debian 13's release date. Unpack it as root onto a filesystem you made, keeping owners and permissions:
+
+```sh
+mkfs.ext4 -L root /dev/<partition> && mount /dev/<partition> /mnt
+tar -xpzf <name>.tar.gz -C /mnt --numeric-owner
+```
+
+It holds the packages its definition names and no machine identity: the first boot makes the machine ID and, when
+the image has `openssh-server`, the SSH host keys. The factory's own boot check lays the root onto a GPT disk with an
+EFI system partition and boots it with the OS's own `grub-mkstandalone`; do the same for your disk.
+
+### The Incus images: base, runner and stack
 
 | Image | Built on | What it adds |
 |---|---|---|
@@ -342,11 +443,11 @@ What the factory cannot build yet, and what this repository does not do yet, is 
 | File | Role |
 |---|---|
 | `factory.toml` | The images: kinds, parents, start command, labels. No versions. |
-| `base/`, `runner/`, `stack/` | The files and hook scripts the Incus images carry. |
+| `base/`, `runner/`, `stack/` and the other image directories | The files and hook scripts the Incus images carry. |
 | `lock.json` | Every version and checksum: the two Debian snapshots, the factory, each Node.js tarball, the release keyring, the vendor `.deb` files and their keyrings. |
-| `builder.ref` | The builder image, by digest. |
+| `builder.ref`, `vm.ref` | The factory's builder image and the VM image of its boot checks, each by digest. |
 | `scripts/` | Small glue around the factory, and the checks that keep this repository honest. |
-| `.github/workflows/` | CI, the nightly plan, the snapshot check, the automatic release and the release itself. |
+| `.github/workflows/`, `.github/actions/build-family/` | CI, the nightly plan, the snapshot check, the automatic release and the release itself, and the action that builds, tests and verifies one family of images (docker, incus or layer0) for the first and the last. |
 | [DESIGN.md](DESIGN.md) | Why it is built this way. |
 | [SECURITY.md](SECURITY.md) | How to report a vulnerability. |
 

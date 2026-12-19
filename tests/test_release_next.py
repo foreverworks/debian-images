@@ -6,8 +6,27 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from pathlib import Path
+from unittest import mock
 
 import release_next
+
+
+DEFINITION = """\
+schema = 1
+[debian]
+suite = "trixie"
+[images.core]
+kind = "core"
+[images.base]
+kind = "incus"
+parent = "core"
+files = "base/files"
+hooks = ["base/hooks/base.sh", "android/tool"]
+[images.runner]
+kind = "incus"
+parent = "base"
+hooks = ["android/tool"]
+"""
 
 
 class VersionTest(unittest.TestCase):
@@ -19,6 +38,19 @@ class VersionTest(unittest.TestCase):
 
     def test_bump_moves_the_patch(self) -> None:
         self.assertEqual(release_next.bump("v0.1.9"), "v0.1.10")
+
+    def test_newest_ignores_the_stage_2_releases_of_an_installer(self) -> None:
+        tags = ["v0.2.0", "stage2-0123456789abcdef", "v0.1.9", "stage2-fedcba9876543210"]
+        self.assertEqual(release_next.newest(tags), "v0.2.0")
+
+    def test_newest_command_reads_tag_names_on_standard_input(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO("stage2-0123456789abcdef\nv0.1.10\nv0.1.9\n")):
+            self.assertEqual(release_next.main(["newest"]), 0)
+        self.assertEqual(out.getvalue(), "v0.1.10\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch("sys.stdin", io.StringIO("stage2-0123456789abcdef\n")):
+            self.assertEqual(release_next.main(["newest"]), 1)
 
     def test_bump_refuses_a_non_version(self) -> None:
         with self.assertRaises(release_next.ReleaseError):
@@ -35,6 +67,10 @@ def repository() -> Iterator[Path]:
         try:
             run("init", "--quiet", "--initial-branch=main")
             for path in release_next.INPUTS:
+                (root / path).write_text("one\n", encoding="utf-8")
+            (root / "factory.toml").write_text(DEFINITION, encoding="utf-8")
+            for path in ("base/files/etc/motd", "base/hooks/base.sh", "android/tool", "docs/notes.md"):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text("one\n", encoding="utf-8")
             commit("inputs")
             run("tag", "v0.1.0")
@@ -63,6 +99,38 @@ class HistoryTest(unittest.TestCase):
             (root / "README.md").write_text("docs\n", encoding="utf-8")
             commit("docs")
             self.assertIsNone(release_next.next_tag("HEAD"))
+
+    def test_a_change_to_a_files_directory_or_a_hook_of_the_definition_releases(self) -> None:
+        for path in ("base/files/etc/motd", "base/hooks/base.sh", "android/tool"):
+            with self.subTest(path=path), repository() as root:
+                (root / path).write_text("two\n", encoding="utf-8")
+                commit("change an input")
+                self.assertTrue(release_next.pending("HEAD"))
+                self.assertEqual(release_next.next_tag("HEAD"), ("v0.1.1", True))
+
+    def test_a_file_the_definition_does_not_name_releases_nothing(self) -> None:
+        with repository() as root:
+            (root / "docs/notes.md").write_text("two\n", encoding="utf-8")
+            (root / "base/other").write_text("two\n", encoding="utf-8")
+            commit("not an input")
+            self.assertIsNone(release_next.next_tag("HEAD"))
+
+    def test_input_paths_come_from_the_definition(self) -> None:
+        self.assertEqual(
+            release_next.input_paths(DEFINITION),
+            ("lock.json", "factory.toml", "builder.ref", "android/tool", "base/files", "base/hooks/base.sh"),
+        )
+        self.assertEqual(release_next.input_paths('schema = 1\n[images.core]\nkind = "core"\n'), release_next.INPUTS)
+
+    def test_a_definition_that_cannot_name_its_files_is_an_error(self) -> None:
+        for text in (
+            "not toml =",
+            "schema = 1\n",
+            'schema = 1\n[images.core]\nkind = "core"\nfiles = 3\n',
+            'schema = 1\n[images.core]\nkind = "core"\nhooks = "x"\n',
+        ):
+            with self.subTest(text=text), self.assertRaises(release_next.ReleaseError):
+                release_next.input_paths(text)
 
     def test_a_lock_change_releases_the_next_patch(self) -> None:
         with repository() as root:
@@ -96,7 +164,7 @@ class HistoryTest(unittest.TestCase):
 
     def test_main_prints_the_tag(self) -> None:
         with repository() as root:
-            (root / "factory.toml").write_text("two\n", encoding="utf-8")
+            (root / "factory.toml").write_text(DEFINITION + "# two\n", encoding="utf-8")
             commit("bump")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):

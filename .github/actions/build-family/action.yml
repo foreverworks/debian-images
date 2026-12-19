@@ -1,0 +1,155 @@
+# Build, test and verify one family of images at the lock's snapshots, with nothing published. ci.yml and
+# release.yml both use it, one job per family, so a pull request and a release run the same steps on the
+# same kinds of host (DESIGN.md, section 6).
+#
+# A family groups the image kinds that are tested on the same kind of host (scripts/images.py, FAMILY_OF_KIND):
+#   docker   core and oci: Docker is all the checks need
+#   incus    incus: the runner itself is the Incus host, so the factory's incus-boot and two-clones checks run
+#   layer0   installer and os: QEMU in the factory's VM image, with /dev/kvm, boots each one
+#
+# Every family builds core, which each of the others derives from: the factory's bytes are reproducible, and
+# only the docker family's core is published (scripts/release). The output is work/out; the caller checks the
+# repository out first and, in the release, uploads work/out as the artifact of the family.
+name: build, test and verify a family
+description: Plan at the lock's snapshots, build, test and verify every image of one family.
+inputs:
+  family:
+    description: docker, incus or layer0, as `scripts/images.py families` lists them
+    required: true
+runs:
+  using: composite
+  steps:
+    # The packages are listed per family so that a job installs only what its checks use.
+    - name: System packages (apt, gpgv and Debian's archive keyring, which planning needs, and the family's own)
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: |
+        set -eu
+        packages="apt gpgv debian-archive-keyring curl"
+        case "$FAMILY" in
+          docker) ;;
+          incus) packages="$packages incus dnsmasq-base nftables squashfs-tools" ;;
+          layer0) packages="$packages zstd" ;;
+          *) echo "build-family: the family is docker, incus or layer0, not '$FAMILY'" >&2; exit 1 ;;
+        esac
+        sudo apt-get update -q
+        # shellcheck disable=SC2086 # one package per word
+        sudo apt-get install -y -q --no-install-recommends $packages
+        test -s /usr/share/keyrings/debian-archive-keyring.pgp
+        docker info > /dev/null
+
+    - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v3.1.7
+
+    - name: The factory release and builder the repository pins, signatures verified
+      shell: bash
+      env:
+        FACTORY_COSIGN: required
+      run: scripts/factory install
+
+    # The hosted runner is a machine of its own, used by this one job and thrown away: it is the Incus host the
+    # factory's incus-boot and two-clones checks need (scripts/incus-vm gives the factory's own tests a VM for
+    # it, which a runner does not need), so Incus is installed and initialised here. The socket is opened to the
+    # runner's user because a group added now does not reach the job's processes, and nobody else is on the
+    # machine to reach it. Docker's rules would drop what instances send through incusbr0 (Incus's documented
+    # remedy for a host that runs Docker), so the bridge is let through its DOCKER-USER chain.
+    - name: Incus on this runner, which is the host of the Incus checks
+      if: ${{ inputs.family == 'incus' }}
+      shell: bash
+      run: |
+        set -eu
+        sudo systemctl start incus.service incus.socket || true
+        sudo incus admin waitready --timeout 120
+        sudo incus admin init --minimal
+        for socket in /var/lib/incus/unix.socket /run/incus/unix.socket; do
+          if [ -S "$socket" ]; then sudo chmod 666 "$socket"; fi
+        done
+        for tool in iptables ip6tables; do
+          if command -v "$tool" > /dev/null && sudo "$tool" -n -L DOCKER-USER > /dev/null 2>&1; then
+            sudo "$tool" -I DOCKER-USER -i incusbr0 -j ACCEPT
+            sudo "$tool" -I DOCKER-USER -o incusbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+          fi
+        done
+        incus info > /dev/null
+        incus network list
+
+    # /dev/kvm is the runner's own, for the same reason; without it QEMU emulates, slower with the same result.
+    - name: KVM for the runner's user, and the factory's VM image the boot checks run in, signature verified
+      id: vm
+      if: ${{ inputs.family == 'layer0' }}
+      shell: bash
+      env:
+        FACTORY_COSIGN: required
+      run: |
+        set -eu
+        if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; else echo "::warning::no /dev/kvm: the boots run emulated"; fi
+        reference=$(scripts/factory vm)
+        echo "reference=$reference" >> "$GITHUB_OUTPUT"
+
+    - name: Plan at the lock's snapshots (no target, so every image builds)
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: |
+        set -eu
+        mkdir -p work
+        scripts/factory plan --snapshot lock --out work/plan.json
+        python3 scripts/images.py plan work/plan.json --family "$FAMILY" | tee work/states.txt
+        python3 scripts/images.py family "$FAMILY" | tee work/images.txt
+
+    - name: Fetch what the family builds from, verified against the snapshot's signed indices and the lock
+      shell: bash
+      run: |
+        set -eu
+        set --
+        while read -r image; do set -- "$@" --image "$image"; done < work/images.txt
+        scripts/factory fetch work/plan.json "$@"
+
+    - name: Build the family, offline, in the pinned builder
+      shell: bash
+      run: |
+        set -eu
+        set --
+        while read -r image; do set -- "$@" --image "$image"; done < work/images.txt
+        scripts/factory build work/plan.json --out work/out "$@"
+
+    - name: Test every image with the factory's built-in checks
+      shell: bash
+      env:
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        VM_IMAGE: ${{ steps.vm.outputs.reference }}
+      run: |
+        set -eu
+        set -- --url "$RUN_URL"
+        if [ -n "$VM_IMAGE" ]; then set -- "$@" --vm-image "$VM_IMAGE"; fi
+        scripts/factory test work/out "$@"
+
+    - name: Verify every artifact against its records, every required check passing
+      shell: bash
+      run: |
+        set -eu
+        . scripts/jobs.sh
+        mkdir work/jobs
+        jobs_begin work/jobs
+        python3 scripts/images.py artifacts work/out > work/artifacts.txt
+        while read -r image _kind _digest name; do
+          job "$image" scripts/factory verify "work/out/$name" --require-checks --lock lock.json --definition factory.toml
+        done < work/artifacts.txt
+        jobs_settle
+
+    - name: What was built
+      if: ${{ always() }}
+      shell: bash
+      env:
+        FAMILY: ${{ inputs.family }}
+      run: |
+        {
+          echo "### $FAMILY"
+          echo '```'
+          cat work/states.txt 2> /dev/null || echo "no plan"
+          echo
+          cat work/artifacts.txt 2> /dev/null || echo "no artifacts"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"

@@ -43,6 +43,37 @@ class SnapshotManagerTests(unittest.TestCase):
         self.assertTrue(groups[0]["groupName"])
 
 
+class FactoryImagesTests(unittest.TestCase):
+    """The factory's .pyz, its builder image and its VM image are bumped by one pull request."""
+
+    def test_the_manager_reads_builder_ref_and_vm_ref_and_both_lines_match(self) -> None:
+        found = [m for m in CONFIG["customManagers"] if any("ref" in str(p) for p in m["managerFilePatterns"])]
+        self.assertEqual(len(found), 1)
+        (patterns,) = (found[0]["managerFilePatterns"],)
+        self.assertEqual(len(patterns), 1)
+        files = re.compile(str(patterns[0]).strip("/"))
+        self.assertIsNotNone(files.search("builder.ref"))
+        self.assertIsNotNone(files.search("vm.ref"))
+        self.assertIsNone(files.search("other.ref"))
+        line = re.compile(str(found[0]["matchStrings"][0]).replace("(?<", "(?P<"))
+        for name in ("builder.ref", "vm.ref"):
+            with self.subTest(name=name):
+                found_in = line.match((ROOT / name).read_text(encoding="utf-8"))
+                assert found_in is not None
+                self.assertEqual(found_in["currentValue"], "v" + LOCK["inputs"]["debian-image-factory"]["version"])
+
+    def test_the_three_move_in_one_group(self) -> None:
+        (rule,) = [r for r in CONFIG["packageRules"] if r.get("groupName") == "debian-image-factory"]
+        self.assertEqual(
+            sorted(rule["matchDepNames"]),
+            [
+                "foreverworks/debian-image-factory",
+                "ghcr.io/foreverworks/debian-image-factory-builder",
+                "ghcr.io/foreverworks/debian-image-factory-vm",
+            ],
+        )
+
+
 class FeedFileNamesTests(unittest.TestCase):
     def test_the_workflow_writes_the_files_the_datasources_read(self) -> None:
         text = (ROOT / ".github" / "workflows" / "snapshot.yml").read_text(encoding="utf-8")

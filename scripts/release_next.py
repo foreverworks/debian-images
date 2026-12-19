@@ -4,9 +4,11 @@
 Usage:
   release_next.py pending [REV]   prints pending=true|false
   release_next.py next [REV]      prints tag=vX.Y.Z and new=true|false, or tag= when there is nothing to release
+  release_next.py newest          prints the newest vX.Y.Z of the tag names on standard input, one per line
 
-REV defaults to HEAD. The inputs are the files the images are built from (INPUTS): a commit that
-changes none of them since the newest version tag has nothing to release. The next version moves the
+REV defaults to HEAD. The inputs are the files the images are built from: the lock, the definition and the
+builder reference (INPUTS), and every `files` directory and `hooks` file the definition at REV names
+(`input_paths`): a commit that changes none of them since the newest version tag has nothing to release. The next version moves the
 patch number of the newest tag (new=true). A commit that already carries a version tag gives that tag
 with new=false, so a run whose dispatch failed after the tag was made can start the release again.
 REV must descend from the newest version tag: an older commit is refused, so a re-run of an old push
@@ -20,9 +22,13 @@ import subprocess
 import sys
 from collections.abc import Iterable, Sequence
 
-# What an image is built from. Everything else (the workflows, the scripts' tests, the docs) changes
-# no image, so a merge that touches only those releases nothing.
+import images
+
+# What every image is built from. The files and hooks an image names in the definition are added to it
+# (`input_paths`). Everything else (the workflows, the scripts' tests, the docs) changes no image, so a
+# merge that touches only those releases nothing.
 INPUTS = ("lock.json", "factory.toml", "builder.ref")
+DEFINITION = "factory.toml"
 
 VERSION_RE = re.compile(r"v(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)")
 
@@ -59,8 +65,28 @@ def git(*arguments: str) -> str:
     return result.stdout
 
 
+def input_paths(definition_text: str) -> tuple[str, ...]:
+    """INPUTS and what the definition adds: for each image its `files` directory and its `hooks` files, once
+    each, in a fixed order. They are read from the definition, never listed here."""
+    try:
+        table = images.definition_images(images.parse_definition(definition_text))
+    except images.ImageError as error:
+        raise ReleaseError(str(error)) from error
+    named: set[str] = set()
+    for name, body in table.items():
+        files, hooks = body.get("files"), body.get("hooks", [])
+        if files is not None and not isinstance(files, str):
+            raise ReleaseError(f"image {name}: files is not a path")
+        if not isinstance(hooks, list) or not all(isinstance(hook, str) for hook in hooks):
+            raise ReleaseError(f"image {name}: hooks is not a list of paths")
+        named.update([files] if files else [])
+        named.update(str(hook) for hook in hooks)
+    return (*INPUTS, *sorted(named - set(INPUTS)))
+
+
 def inputs_changed(since: str, rev: str) -> bool:
-    return git("diff", "--name-only", since, rev, "--", *INPUTS).strip() != ""
+    paths = input_paths(git("show", f"{rev}:{DEFINITION}"))
+    return git("diff", "--name-only", since, rev, "--", *paths).strip() != ""
 
 
 def pending(rev: str) -> bool:
@@ -93,6 +119,13 @@ def next_tag(rev: str) -> tuple[str, bool] | None:
 
 
 def main(argv: Sequence[str]) -> int:
+    if argv == ["newest"]:
+        latest = newest(line.strip() for line in sys.stdin)
+        if latest is None:
+            print("release_next: no vMAJOR.MINOR.PATCH tag in the input", file=sys.stderr)
+            return 1
+        print(latest)
+        return 0
     if len(argv) not in (1, 2) or argv[0] not in ("pending", "next"):
         print(__doc__.strip(), file=sys.stderr)
         return 2

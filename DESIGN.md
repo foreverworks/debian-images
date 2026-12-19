@@ -3,8 +3,8 @@
 This document is for maintainers and reviewers. It says what the repository holds, why the images are
 what they are, and what is deliberately temporary. For what the images give you and how to check them,
 see the [README](README.md). The factory that does the building is
-[debian-image-factory](https://github.com/foreverworks/debian-image-factory), pinned here at v0.8.0; its
-sections are cited as "factory DESIGN n".
+[debian-image-factory](https://github.com/foreverworks/debian-image-factory), at the release `lock.json`
+pins (section 4); its sections are cited as "factory DESIGN n".
 
 **Status.** Built and live: the four images (`debian`, `node` 22, 24 and 26) published by release v0.1.0
 with their SBOM, provenance and test records and a signature on every image digest; the hourly Debian
@@ -43,7 +43,14 @@ Non-goals:
 | `core` | rootfs tarball | none | a GitHub release asset of the version tag, with its records |
 | `debian` | OCI, one layer | `core` | `ghcr.io/foreverworks/debian` |
 | `node-26`, `node-24`, `node-22` | OCI | `debian` | `ghcr.io/foreverworks/node` |
+| `base`, `runner`, `stack`, `runner-android`, `emulator` | Incus: a metadata tarball and a squashfs | `core`, or an Incus image | two assets of the version tag's release, with their records |
+| the installer | kit: `kit.json`, a kernel and an initrd (in two stages, a stage 2 too) | `core` | an asset of the version tag's release, with its records |
+| the OS | the root filesystem as one tarball | `core` | an asset of the version tag's release, with its records |
 
+The images fall into three families by how their checks run (section 6): **docker** (`core` and the OCI
+images, kinds `core` and `oci`), **incus** (kind `incus`) and **layer0** (kinds `installer` and `os`).
+`scripts/images.py` is the one place that maps a kind to its family, and the workflows read the families from
+the definition, so adding an image of a known kind needs no change to a workflow.
 **The minimal base.** `core` is `mmdebstrap --variant=apt` plus two packages that the definition names:
 
 - `apt` (from the variant): an image people cannot extend with `apt-get install` is an image they will
@@ -126,22 +133,29 @@ A Renovate change merges itself once CI passes, and the release that follows is 
 `lock.json` is the single source of every version and checksum (factory DESIGN 6.1). `factory.toml`
 holds no versions, so a version has one home.
 
-**The factory itself.** The `debian-image-factory` entry names the release (0.8.0), the URL of its `.pyz`
-and its sha256 `dc742777...82a3`. `scripts/factory install` downloads that file and refuses any other
+**The factory itself.** The `debian-image-factory` entry names the release, the URL of its `.pyz`
+and its sha256. `scripts/factory install` downloads that file and refuses any other
 bytes. The `.pyz` is the only code that runs the build, so its checksum is the root of the chain.
 
 **The builder.** The factory builds in a container image. `builder.ref` is one line, a reference with the
 tag for readers and the digest for the machine:
 
 ```
-ghcr.io/foreverworks/debian-image-factory-builder:v0.8.0@sha256:e8afb458...6b9f
+ghcr.io/foreverworks/debian-image-factory-builder:v0.9.0@sha256:024329d6...e73e2
 ```
 
 `scripts/policy.py` checks that its tag equals the factory version in the lock, so one pull request moves
-both and the two never drift. The line goes away when the `.pyz` pins its own builder (factory DESIGN
+both and the two never drift.
+
+**The VM image.** The boot checks of the installer and the OS (`installer-boot`, `os-boot`) run QEMU in a
+second image the factory's release publishes, `ghcr.io/foreverworks/debian-image-factory-vm`. `vm.ref` pins it
+the way `builder.ref` pins the builder: one line, tag `v<factory version>`, digest. `scripts/factory vm` pulls it
+by digest, checks its signature with the identity of the factory's release workflow at that tag, as for the
+builder, and prints `<repository>@sha256:<hex>` for `test --vm-image`. `scripts/policy.py` holds its tag to the
+factory version in the lock, and Renovate moves it in the same pull request as the `.pyz` and the builder. The line goes away when the `.pyz` pins its own builder (factory DESIGN
 5.4, planned).
 
-**Verified, not trusted.** Both the `.pyz` and the builder are signed keyless by the factory's release
+**Verified, not trusted.** The `.pyz`, the builder and the VM image are signed keyless by the factory's release
 workflow. Anyone can check them with the identity
 `https://github.com/foreverworks/debian-image-factory/.github/workflows/release.yml@refs/tags/v<version>`
 and the issuer `https://token.actions.githubusercontent.com`. The builder reference was verified this way
@@ -158,7 +172,7 @@ its builder (section 8, gap 2), the Action can be used, and `builder.ref` and `s
 |---|---|
 | `debian` | `ghcr.io/foreverworks/debian` |
 | `node-26`, `node-24`, `node-22` | `ghcr.io/foreverworks/node` |
-| `core` | a release asset of the version tag, with its `<sha256>.intoto.jsonl` records |
+| `core`, the Incus images, the installer kit, the OS root | assets of the version tag's GitHub release, each with its `<digest>.intoto.jsonl` records |
 
 **Tags.**
 
@@ -181,6 +195,63 @@ two tags and keeps `N` and its version tags.
 
 **Pull by digest.** The README tells users to pin digests. Tags exist so people can find an image and
 read its name.
+
+### What a release holds
+
+The GitHub release of a version tag `vX.Y.Z` holds, as assets:
+
+- `core`: `core-trixie-amd64-<identity16>-<digest12>.tar.gz`, named by its sha256;
+- each Incus image: `<image>-trixie-amd64-<identity16>-<fingerprint12>.incus.tar.gz` (the metadata tarball) and
+  `<image>-trixie-amd64-<identity16>-<fingerprint12>.rootfs.squashfs`. The fingerprint is Incus's own: the sha256
+  of the metadata file followed by the rootfs file, and the records file is named by it;
+- the installer: `<image>-trixie-amd64-<identity16>-<digest12>.tar`, the kit (factory DESIGN 8.1);
+- the OS: `<image>-trixie-amd64-<identity16>-<digest12>.tar.gz`, the whole root filesystem;
+- `<digest>.intoto.jsonl` beside each artifact: its provenance, SBOM and test results, signed (section 7);
+- `images.json` and `images.json.sigstore.json`, **the last two assets uploaded**. A release that has them is
+  complete: every image above is published and has verified from the release.
+
+Two other kinds of release exist in the repository and are not versions. An installer built in two stages names
+a `remote`, and when that is this repository the factory's `publish` writes its stage 2 to a release called
+`stage2-<first 16 hex of its sha256>`, with one asset, `stage2.squashfs`, where stage 1 looks for it
+(factory DESIGN 8.1). Such a release is never the repository's latest, its tag is no `v*` tag, and nothing
+here takes it for a release of the images: the snapshot check reads the newest `vMAJOR.MINOR.PATCH` release
+(`scripts/release_next.py newest`), `release_next.py` reads only `v*` tags, and `release.yml` runs only on
+`v*` tags. The factory's `prune` never deletes them, because an installer started from media may still ask.
+
+### images.json
+
+`images.json` is what a consumer pins from: one file that names every image of the release and how to fetch
+it, in bytes that are the same for the same inputs (sorted keys, two-space indent, one final newline). Its
+signature is `images.json.sigstore.json`, made keyless by the release workflow.
+
+```json
+{
+  "factory": "0.10.0",
+  "images": [
+    {"digest": "sha256:<fingerprint>", "identity": "<64 hex>", "kind": "incus", "name": "base",
+     "files": [{"name": "base-trixie-amd64-<identity16>-<fingerprint12>.incus.tar.gz", "sha256": "<hex>", "size": 1234},
+               {"name": "base-trixie-amd64-<identity16>-<fingerprint12>.rootfs.squashfs", "sha256": "<hex>", "size": 123456}],
+     "records": "<fingerprint>.intoto.jsonl"},
+    {"digest": "sha256:<manifest>", "identity": "<64 hex>", "kind": "oci", "name": "debian",
+     "reference": "ghcr.io/foreverworks/debian@sha256:<manifest>"}
+  ],
+  "schema": 1,
+  "snapshots": {"debian": "20261121T203158Z", "debian-security": "20261121T005332Z"},
+  "tag": "v0.2.0"
+}
+```
+
+- `schema` is 1. A field is added only with a new schema number.
+- `tag` is the release, `snapshots` the two Debian snapshots every image was built at, `factory` the factory
+  release that built and checked them.
+- `images` is sorted by `name`, each image once. `kind` is the factory's (`core`, `oci`, `incus`, `installer`,
+  `os`); `digest` is what names the artifact (the manifest digest of an OCI image, the sha256 of a file, the
+  fingerprint of an Incus image); `identity` is the factory's input identity, in full.
+- An OCI image has `reference`, the repository and the digest. Every other image has `files`, each with its
+  release asset name, `sha256` (hex) and `size` in bytes, and `records`, the asset that holds its records.
+- `core` is built by every family and listed once: the outputs must agree on its digest, or the release stops.
+
+`scripts/images.py index` writes it from the build outputs, and `scripts/release` signs it and uploads it last.
 
 ## 6. Workflows
 
@@ -230,19 +301,47 @@ When something stops halfway:
   version), so it waits, red, until Renovate's next run adds the builder.
 - Action bumps wait three days after their release (`minimumReleaseAge`); image inputs do not.
 
+### Families
+
+Which host an image's checks need decides how it is built and tested. Three families, from the kind of each image
+(`scripts/images.py`, `FAMILY_OF_KIND`; `images.py families` lists the ones the definition has images for, as the
+JSON list a workflow matrix reads, and `images.py family NAME` the images to build for one, parents first):
+
+| Family | Kinds | The host | What `test` can then run |
+|---|---|---|---|
+| `docker` | `core`, `oci` | the runner's Docker | every check of these kinds, `oci-run` and `two-clones` included |
+| `incus` | `incus` | the runner itself, with Ubuntu's `incus` package installed and `incus admin init --minimal` run | the Incus checks as well, `incus-boot` and `two-clones`, which the factory runs only where an Incus host answers |
+| `layer0` | `installer`, `os` | the runner's `/dev/kvm` and the factory's VM image (`vm.ref`) | `installer-boot`, `os-boot` and the `two-clones` of these kinds, in QEMU with KVM |
+
+A family's images are those of its kinds plus their ancestors, which belong to another family: `core` is built
+in every family. The factory's bytes are reproducible, so each family builds the same `core`, and only the docker
+family's is published. A check that cannot run is never a pass (factory DESIGN 9.2), so a family without its host
+would leave its images candidates: each family's job is what makes the host exist.
+
+The action `.github/actions/build-family/action.yml`, with the input `family`, is the one set of steps both
+`ci.yml` and `release.yml` use for a family: the family's system packages, cosign, `scripts/factory install`, the
+family's host (the Incus install for incus; `/dev/kvm` for the user and `scripts/factory vm` for layer0), `plan` at
+the lock's snapshots, `fetch --image` and `build --image` for the family's images, `test`, and `verify
+--require-checks` for every artifact of the family (`scripts/images.py artifacts`), side by side
+(`scripts/jobs.sh`). Hand-opening `/dev/kvm`, the Incus socket and Docker's `DOCKER-USER` chain to the runner's
+user is safe for the reason the factory's own workflows give: the runner is a machine of its own, used by this
+one job and thrown away.
+
 ### ci.yml
 
 On every push to `main` and every pull request:
 
-1. static checks: `scripts/check` (section 10);
-2. build and test every image from the lock's snapshots, with nothing published: `plan` with no
-   `--against`, `fetch`, `build`, `test`, then `verify --require-checks` on every layout, one `verify`
-   per image, side by side.
+1. `static checks`: `scripts/check` (section 10);
+2. `matrix`: the families the definition has images for;
+3. `build and test <family>`, one job per family, `fail-fast: false`, so one run shows every failure;
+4. `build and test every image`: the check the ruleset requires. It runs always, and fails unless the matrix
+   job and every family job succeeded, so a family that failed, was cancelled or was skipped never reads as a
+   pass.
 
-The two jobs do not depend on each other, so they run side by side.
+The static checks and the family jobs do not depend on each other, so they run side by side.
 
-CI shows that the definition, the lock and the scripts build the images and that every check passes. It
-holds a read-only token.
+CI shows that the definition, the lock and the scripts build the images, that every check passes where it runs
+and that every artifact verifies against its records. It holds a read-only token and publishes nothing.
 
 ### nightly.yml
 
@@ -251,6 +350,12 @@ Actions cache: a local zot registry on `127.0.0.1` for the OCI images and a `dir
 `core`. It builds and tests what changed, "publishes" only that into the cache, and prunes the cache. A child
 that builds alone (a Node.js bump, with `debian` reused) reads its parent from the cache for both `build`
 and `test`, so its `ancestry` check runs and the child passes and is kept as good.
+
+It stays in the docker family: `images.py plan --family docker` makes `changed=` speak of core and the OCI images
+only, and `fetch` and `build` get `--image` for those the plan says build. The target is a cache of a hosted runner,
+which has neither the Incus host nor the VM an Incus image's or an installer's boot checks need, and a build kept as
+a candidate there would only wait for them. Those images are built, booted and published by the pull request and the
+release.
 
 - A quiet night (no relevant Debian upload, no new Node.js release) gives `changed=false` and builds
   nothing, at the cost of a few index downloads.
@@ -262,10 +367,21 @@ and `test`, so its `ancestry` check runs and the child passes and is kept as goo
 
 Every hour, on demand, and when told that something changed. One read-only job plans at the **newest**
 snapshot of each archive against what the last release published: `oci://ghcr.io/foreverworks/debian`,
-`oci://ghcr.io/foreverworks/node` and the core tarball on the newest GitHub release. The plan is
+`oci://ghcr.io/foreverworks/node` and the file artifacts on the newest version release on GitHub (`core`, the Incus
+images, the installer kit and the OS root). The plan is
 `scripts/plan-snapshots`, which runs the factory's `plan --snapshot latest` and reads the two IDs it used
 from `plan.json` (`snapshots`). `changed=true` means a release now would build something new: a Debian
-upload touched a package of an image. A second job then writes the two IDs to `debian-snapshot.json` and
+upload touched a package of an image, of any family.
+
+*How the plan reads a release.* `plan --against github-release://OWNER/REPO@TAG` lists the release's assets and
+accepts an artifact for an identity when its records hold a passing result for every check the definition requires
+of that image (factory DESIGN 7.4). An Incus image counts as two assets read as one: its metadata tarball and its
+rootfs, with the records asset named by their fingerprint. The installer kit and the OS root are one asset each. A
+release publishes records that carry the results of the boot checks, so an image of any family that is unchanged
+reads `reuse`, and one that changed reads `build`. The snapshot check never lists images.json, the signature bundle
+or a `stage2-` release: it reads artifacts by their names, and takes the release to plan against from the version
+releases alone (`gh release list` into `scripts/release_next.py newest`), so a `stage2-` release (which is
+made after the version release it belongs to, and so is newer) is never taken for it. A second job then writes the two IDs to `debian-snapshot.json` and
 `debian-security-snapshot.json` on the branch `snapshot-feed`, in one orphan commit and only when either
 file does not already hold its ID. Renovate reads each file as its own custom datasource
 (`debian-snapshot`, `debian-security-snapshot`) and turns them into one pull request, because one
@@ -326,18 +442,27 @@ The nightly keeps its own target in a cache and does not plan against the regist
 ### release.yml
 
 On a push of a tag `v*` by a maintainer, or dispatched on a tag by `release-next.yml`; the tag must be
-`vMAJOR.MINOR.PATCH` on `main`. Two jobs, with permissions split:
+`vMAJOR.MINOR.PATCH` on `main`. Three jobs, with permissions split:
 
-1. **build**: read-only token. Builds and tests everything and uploads the output as an artifact.
-2. **publish**: `packages: write`, `contents: write` and `id-token: write`, in the environment `release`.
-   It downloads the artifact and then:
+1. **matrix**: read-only token. Checks the tag, and lists the families (`images.py families`).
+2. **build**: read-only token, one job per family, `fail-fast: false`, each with the action of the section on
+   families. Builds, tests and verifies the family's images and uploads its output as its own artifact,
+   `images-<family>`.
+3. **publish**: `packages: write`, `contents: write` and `id-token: write`, in the environment `release`, and
+   only when every family built. It downloads every `images-<family>` and runs `scripts/release`, which does, in
+   this order:
    - publishes `debian` to `ghcr.io/foreverworks/debian` and the `node-*` images to
      `ghcr.io/foreverworks/node`, one `publish --image ... --to` per repository, run side by side
-     (`scripts/images.py repositories` says which images go to which repository), and `core` to the
-     tag's GitHub release;
-   - runs `verify --require-checks` on each pushed image, from the registry, with `--pull`, one
-     image per job, side by side;
-   - signs each image manifest digest with `cosign sign`, keyless, side by side;
+     (`scripts/images.py publish-plan` says which images go from which output and to which repository), and runs
+     `verify --pull --require-checks` on each pushed image from the registry, side by side;
+   - publishes `core` (from the docker family's output only), the Incus images, the installer kit and the OS root
+     to the tag's GitHub release with `publish --sign keyless`, so their records carry a signature, and runs
+     `verify --pull --artifact <digest> --require-checks --require-signature` on each from the release, with the
+     certificate identity of `release.yml` at this tag and the issuer `https://token.actions.githubusercontent.com`;
+   - signs each OCI image manifest digest with `cosign sign`, keyless, side by side;
+   - uploads `images.json` (section 5), signed with `cosign sign-blob`, as `images.json` and
+     `images.json.sigstore.json`: the last assets of the release, the sigstore bundle first, so a release that
+     has `images.json` is complete;
    - and only then moves the friendly tags, with `oras`, one image at a time.
 
 **Why the release builds the whole chain.** The factory can reuse an image from a registry and check
@@ -346,10 +471,11 @@ it is one set of images at one pair of snapshots, and an image reused from an ea
 `13-<debian>-<security>` for snapshots it was not built at. Reusing images in a release is a decision for the maintainers
 (section 9).
 
-**Why two jobs.** The build runs package scripts as root in a privileged container. A job that does so
+**Why the build and the write are apart.** The build runs package scripts as root in a privileged container. A job that does so
 must never hold a token that can write packages or releases, or sign as this repository: a hostile
-package script could use it. The second job holds the write permissions and runs only the factory's
-publish and verify, cosign and oras, on bytes the first job produced. The `release` environment accepts
+package script could use it. The publish job holds the write permissions and runs only the factory's
+publish and verify, cosign, oras, `gh` and the scripts of this repository, on bytes the build jobs produced. It
+never builds. The `release` environment accepts
 deployments from `v*` tags only, and a tag ruleset lets only repository administrators move or delete
 `v*` tags; both are repository settings (section 6.1). Creating a `v*` tag needs write access: only the
 administrators have it, and among the workflows only `release-next.yml`'s `tag` job uses it for tags
@@ -360,9 +486,17 @@ permissions, and a published tag never moves to other bytes.
 **The order matters.** Tags move last. If the build fails, the checks fail, the verification fails or
 the signature fails, the old tags stay where they are and nothing a user pulls by tag has changed.
 Tags then move one image at a time: a failure inside that last loop leaves some images on new tags and
-some on old ones, and a re-run of the publish job completes the set (every step before it is idempotent).
+some on old ones, and a re-run of the publish job completes the set.
 
-The first release, v0.1.0, was tagged by hand; every later one follows a merge (above).
+**A re-run is safe at every step.** The factory publishes nothing twice: an asset or image that is there with the
+same bytes is left alone, one with other bytes stops the run, and records are only ever added. `scripts/release`
+leaves an `images.json` that is already on the release if it is the same, and stops if it is different, so a
+release that is complete is not changed.
+
+The first release, v0.1.0, was tagged by hand; every later one follows a merge (above). A merge releases when a
+file the images are built from changed since the newest release: `lock.json`, `factory.toml`, `builder.ref`, and
+every `files` directory and `hooks` file `factory.toml` names, which `scripts/release_next.py` reads from the
+definition instead of listing them, so a change to a hook script of an image is released.
 
 ### 6.1 Repository settings the files cannot enforce
 
@@ -387,19 +521,25 @@ The first release, v0.1.0, was tagged by hand; every later one follows a merge (
 
 ## 7. Signing and records
 
-**Signed today:** each image's manifest digest, keyless with Sigstore through the release workflow's
-GitHub OIDC identity, `cosign sign`. That is how the factory signs its own builder image.
-The verification command, with the exact identity regular expression, is in the README.
+**Signed today:**
 
-**Not signed today:** the records (provenance, SBOM, test results). The release publishes with
-`--sign none`, so they are DSSE envelopes with an empty signature list, attached to the image
-as OCI referrers and, for `core`, in `<sha256>.intoto.jsonl` beside the asset. Their protection is the
-registry's authentication and, by digest, the fact that the signed image names the same bits the records
-describe.
+- each OCI image's manifest digest, keyless with Sigstore through the release workflow's GitHub OIDC identity,
+  `cosign sign`. That is how the factory signs its own builder image. The verification command, with the exact
+  identity regular expression, is in the README;
+- the records of every file artifact on the release (`core`, the Incus images, the installer, the OS root): the
+  release publishes them with `--sign keyless`, so each record is a DSSE envelope with a signature and the
+  Sigstore bundle, made by this workflow at the tag. `scripts/release` verifies each one again from the release with
+  `--require-signature` and the identity of `release.yml` at the tag;
+- `images.json`, with `cosign sign-blob`: `images.json.sigstore.json` is its bundle.
 
-**What waits here:** the factory has `publish --sign keyless` since 0.7.0 (factory DESIGN 8.3). When this
-repository switches it on, the README says that records are signed. Nothing in a record changes shape
-when signing is switched on.
+**Not signed today:** the records of the OCI images (provenance, SBOM, test results). They are published with
+`--sign none`, so they are DSSE envelopes with an empty signature list, attached to the image as OCI referrers.
+Their protection is the registry's authentication and, by digest, the fact that the signed image names the same
+bits the records describe.
+
+**What waits here:** switching the OCI publish to `--sign keyless` too. The factory has it since 0.7.0 (factory
+DESIGN 8.3), and nothing in a record changes shape when signing is switched on. When the OCI images are signed in
+the same way, the README says that every record is signed.
 
 **The claim.** The provenance is SLSA Build L1, written by the build and not by the platform
 (factory DESIGN 8.3). This repository does not claim more, and does not add GitHub's own attestation
@@ -409,10 +549,10 @@ beside it. It could, and that statement would carry whatever level GitHub claims
 
 Two gaps remain, each with its effect here, the interim, and the change that removes it.
 
-**1. Records are unsigned.**
+**1. The records of the OCI images are unsigned.** The records of the file artifacts on the release are signed.
 - *Interim:* the image digest is signed (section 7).
-- *Removal:* `publish --sign keyless`, in the factory since 0.7.0 (its DESIGN 8.3); this repository's
-  publish jobs still have to switch it on.
+- *Removal:* `publish --sign keyless`, in the factory since 0.7.0 (its DESIGN 8.3); the OCI publish in
+  `scripts/release` still has to switch it on.
 
 **2. The `.pyz` does not pin its builder, and the Action has no builder input** (factory DESIGN 5.4).
 - *Interim:* `builder.ref` and `scripts/factory`, with the policy check that keeps the tag equal to the
@@ -440,6 +580,9 @@ and deleting the interim code in the same pull request, never by leaving both.
 - **arm64.** The factory v0.8.0 supports amd64 only, and architecture is part of every identity, so other
   architectures can follow. This needs the factory first; then `architectures` in `factory.toml` grows by
   one and the nightly and the release build two sets.
+- **Incus, installer and OS images in the nightly.** The nightly stays in the docker family (section 6) because its
+  cache target holds no host for the boot checks. A target that does, such as the release itself or a scratch
+  release, would let it plan, build and keep them too.
 - **Nightly planning against `ghcr.io`.** The nightly plans against a cache. Now that releases exist, it
   could ask `ghcr.io` which identities are already published and build only what a release would add, as
   the factory's design intends. The
@@ -467,21 +610,24 @@ The factory checks the images. These checks keep the repository itself honest. `
 them, side by side (`scripts/jobs.sh`), and prints each one's output in a fixed order. It is what CI runs
 in the static job:
 
-- **shellcheck** on every shell script;
+- **shellcheck** on every shell script (the steps of the workflows are checked by actionlint, which runs it);
 - **`mypy --strict`** on every Python script. The scripts use only the standard library, are fully typed
   and are pure functions over explicit state, with dataclasses and named tuples for data;
-- **unit tests** for the scripts;
+- **unit tests** for the scripts, the release script against stubs of the factory, cosign, oras and gh (what it runs
+  and in which order), and the shape of the workflows a ruleset or a release relies on;
 - **`policy.py`**, which enforces this repository's rules, among them that `builder.ref` is one line whose
   tag equals the lock's factory version, that workflows run only on `ubuntu-26.04` (no self-hosted label,
   no switch on the repository's visibility), that every Action is pinned by a full commit SHA with a
   version comment, that no `${{ }}` expression appears inside a `run:` script, that every `node-<N>`
-  image has a lock entry of major N used by that image alone, and that every OCI image maps to a
-  repository;
+  image has a lock entry of major N used by that image alone, that every OCI image maps to a
+  repository, that every image has a kind that belongs to a family, and that `vm.ref` and `builder.ref` carry the
+  factory version of the lock as their tag;
 - **actionlint** on the workflows;
 - **the lock check**: `lock check` of the factory, which re-resolves the snapshot and confirms that the
   lock and the definition agree.
 
-Run `scripts/check` before every push. It needs no network except for the lock check.
+Run `scripts/check` before every push. It needs no network except for the lock check. The builds and boots
+themselves (Docker, Incus, KVM) run only in the workflows, on GitHub's runners.
 
 **Side by side.** Steps that do not depend on each other run in parallel: the checks above, the
 `verify` of each image in CI and in the release, and the publish, verify and sign steps of

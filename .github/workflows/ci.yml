@@ -1,7 +1,8 @@
 # Every push to main and every pull request: the static checks, and beside them a build and test of
-# every image from the lock's own snapshots. The two jobs do not depend on each other, so they run side
-# by side and a failure of either shows at once. Nothing is published, and no job here holds a write
-# token.
+# every image from the lock's own snapshots, one job per family of images (core and OCI, Incus, installer
+# and OS root: each is tested on the kind of host its checks need) and a last job that passes only when
+# every family did. The static checks and the families do not depend on each other, so they run side by
+# side and a failure of either shows at once. Nothing is published, and no job here holds a write token.
 #
 # GitHub-hosted runners only. Pull requests from forks run after a maintainer approves them, with the
 # read-only token this file asks for (DESIGN.md, section 6).
@@ -64,75 +65,63 @@ jobs:
       - name: scripts/check
         run: scripts/check
 
-  images:
-    name: build and test every image
+  # The families of images the definition holds (scripts/images.py), one job each below.
+  matrix:
+    name: which families of images
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 5
+    outputs:
+      families: ${{ steps.families.outputs.families }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: System packages (apt, gpgv and Debian's archive keyring, which planning needs)
+      - id: families
         run: |
           set -eu
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends apt gpgv debian-archive-keyring curl
-          test -s /usr/share/keyrings/debian-archive-keyring.pgp
-          docker info > /dev/null
+          families=$(python3 scripts/images.py families --definition factory.toml)
+          echo "families=$families" >> "$GITHUB_OUTPUT"
 
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+  # Every family is built, tested and verified on its own kind of host (the action says how). A family that
+  # fails does not stop the others, so one run shows every failure.
+  family:
+    name: build and test ${{ matrix.family }}
+    needs: matrix
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        family: ${{ fromJSON(needs.matrix.outputs.families) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          cosign-release: v3.1.7
+          persist-credentials: false
 
-      - name: The factory release and builder the repository pins, signatures verified
+      - uses: ./.github/actions/build-family
+        with:
+          family: ${{ matrix.family }}
+
+  # The one check the ruleset `protect main` requires for the images. It fails unless every family
+  # succeeded: a family that failed, was cancelled or was skipped (the matrix job failed) is not a pass.
+  images:
+    name: build and test every image
+    needs: [matrix, family]
+    if: ${{ !github.event.repository.private && always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Every family built, tested and verified
         env:
-          FACTORY_COSIGN: required
-        run: scripts/factory install
-
-      - name: Plan at the lock's snapshots (no target, so every image builds)
-        id: plan
+          MATRIX: ${{ needs.matrix.result }}
+          FAMILY: ${{ needs.family.result }}
         run: |
           set -eu
-          mkdir -p work
-          scripts/factory plan --snapshot lock --out work/plan.json
-          python3 scripts/images.py plan work/plan.json | tee work/states.txt
-          grep '^changed=' work/states.txt >> "$GITHUB_OUTPUT"
-
-      - name: Fetch, verified against the snapshot's signed indices and the lock
-        run: scripts/factory fetch work/plan.json
-
-      - name: Build, offline, in the pinned builder
-        run: scripts/factory build work/plan.json --out work/out
-
-      - name: Test every image with the factory's built-in checks
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: scripts/factory test work/out --url "$RUN_URL"
-
-      - name: Verify every image against its records, every required check passing
-        run: |
-          set -eu
-          . scripts/jobs.sh
-          mkdir work/jobs
-          jobs_begin work/jobs
-          python3 scripts/images.py layouts work/out > work/layouts.txt
-          for core in work/out/core-*.tar.gz; do
-            job core scripts/factory verify "$core" --require-checks --lock lock.json --definition factory.toml
-          done
-          while read -r image _digest layout _records; do
-            job "$image" scripts/factory verify "work/out/$layout" --require-checks --lock lock.json --definition factory.toml
-          done < work/layouts.txt
-          jobs_settle
-
-      - name: What was built
-        if: always()
-        run: |
-          {
-            echo '```'
-            cat work/states.txt 2> /dev/null || echo "no plan"
-            echo
-            cat work/layouts.txt 2> /dev/null || echo "no images"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "families listed: $MATRIX, built: $FAMILY"
+          if [ "$MATRIX" != success ] || [ "$FAMILY" != success ]; then
+            echo "not every family passed" >&2
+            exit 1
+          fi

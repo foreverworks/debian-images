@@ -1,5 +1,5 @@
-# A merge to main that changes what the images are built from (scripts/release_next.py INPUTS:
-# lock.json, factory.toml, builder.ref) releases them. This workflow tags the merge commit with the
+# A merge to main that changes what the images are built from (scripts/release_next.py: lock.json,
+# factory.toml, builder.ref, and every `files` directory and `hooks` file factory.toml names) releases them. This workflow tags the merge commit with the
 # next patch version and starts release.yml on that tag, which builds, tests, publishes, verifies and
 # signs as for any release.
 #
