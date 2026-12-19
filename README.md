@@ -328,7 +328,7 @@ Three more images are built from the same Debian snapshots, as Incus container i
 | Image | Built on | What it adds |
 |---|---|---|
 | `base` | `core` | cloud-init with the factory's NoCloud templates, and the userland of Debian's own cloud image. No default account (`users: []`), a 200 MB journal cap, UTC, and `/tmp` on disk instead of a tmpfs (`tmp.mount` is masked: a file in a tmpfs is memory charged to whoever wrote it). |
-| `runner` | `base` | What a GitHub Actions job expects: git, jq, yq, unzip, make and the like; Docker Engine, Buildx and Compose from Docker's repository; GitHub's CLI; the Tailscale client (its daemon masked); Node.js 26 from nodejs.org; and a `runner` account with passwordless sudo and the libraries GitHub's Actions runner loads. The Actions runner itself is not in the image yet ([docs/gaps.md](docs/gaps.md)). |
+| `runner` | `base` | What a GitHub Actions job expects: git, jq, yq, unzip, make and the like; Docker Engine, Buildx and Compose from Docker's repository; GitHub's CLI; the Tailscale client (its daemon masked); Node.js 26 from nodejs.org; and a `runner` account with passwordless sudo and GitHub's Actions runner in `~/actions-runner`, registered with nobody. |
 | `stack` | `base` | Docker Engine, Compose and Tailscale, both daemons enabled, a capped json-file log and `live-restore` in `/etc/docker/daemon.json`, and `tailnet-join`, which joins a Tailscale network with the auth key an instance's first boot puts at `/run/tailnet/authkey`. |
 
 Docker's, GitHub's and Tailscale's `.deb` files are `builtin:deb` entries of `lock.json`: each is checked against

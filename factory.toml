@@ -21,6 +21,11 @@ use = "builtin:node-tarball"      # checked against Node.js's signed SHASUMS256.
 [modules.vendor-deb]
 use = "builtin:deb"               # a vendor .deb from the lock, checked through the vendor's signed InRelease
 
+[modules.actions-runner]
+use = "builtin:file"              # GitHub's Actions runner, unpacked where the runner account finds it
+path = "/home/runner/actions-runner"
+unpack = true
+
 [images.core]
 kind = "core"
 packages = ["ca-certificates", "tzdata"]
@@ -66,7 +71,7 @@ parent = "base"
 packages = [
     # What a GitHub Actions job expects to find. Base already has curl, sudo, openssh-client and the certificates.
     "git", "jq", "yq", "gnupg", "gpgv", "tar", "unzip", "zip", "xz-utils", "zstd", "bc", "make", "rsync", "python3-venv",
-    # What GitHub's Actions runner loads, which the job's own registration downloads (docs/gaps.md says why it is not in the image).
+    # What GitHub's Actions runner loads. The runner itself is the module actions-runner, at the version in lock.json.
     "libicu76", "libkrb5-3", "libssl3t64", "zlib1g",
 ]
 hooks = ["runner/hooks/runner.sh"]

@@ -4,6 +4,18 @@
     "debian-security": "20261125T021308Z"
   },
   "inputs": {
+    "actions-runner": {
+      "datasource": "github-releases",
+      "depName": "actions/runner",
+      "extractVersion": "^v(?<version>.+)$",
+      "module": "actions-runner",
+      "sha256": "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f",
+      "url": "https://github.com/actions/runner/releases/download/v{version}/actions-runner-linux-x64-{version}.tar.gz",
+      "used_by": [
+        "runner"
+      ],
+      "version": "2.339.1"
+    },
     "containerd": {
       "apt": "containerd.io",
       "datasource": "deb",
