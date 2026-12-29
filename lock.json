@@ -44,7 +44,7 @@
       "extractVersion": "^v(?<version>.+)$",
       "sha256": "77eb20551497ad631e5110d8148f66735b41420b735bb393076ae7fb3534316f",
       "url": "https://github.com/foreverworks/debian-image-factory/releases/download/v{version}/debian-image-factory-{version}.pyz",
-      "version": "0.10.0"
+      "version": "0.10.2"
     },
     "docker-buildx-plugin": {
       "apt": "docker-buildx-plugin",
