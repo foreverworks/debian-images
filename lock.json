@@ -42,9 +42,9 @@
       "depName": "foreverworks/debian-image-factory",
       "description": "The factory release that builds these images. scripts/factory downloads this .pyz and refuses any other bytes.",
       "extractVersion": "^v(?<version>.+)$",
-      "sha256": "77eb20551497ad631e5110d8148f66735b41420b735bb393076ae7fb3534316f",
+      "sha256": "a2bdf845ec00e71150366dcf19943f58c153b42707d6ffa2ccd2bfdeb8babaf6",
       "url": "https://github.com/foreverworks/debian-image-factory/releases/download/v{version}/debian-image-factory-{version}.pyz",
-      "version": "0.10.0"
+      "version": "0.10.2"
     },
     "docker-buildx-plugin": {
       "apt": "docker-buildx-plugin",
