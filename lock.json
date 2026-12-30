@@ -1,7 +1,7 @@
 {
   "debian_snapshots": {
-    "debian": "20261229T083517Z",
-    "debian-security": "20261229T130343Z"
+    "debian": "20261230T144252Z",
+    "debian-security": "20261230T181153Z"
   },
   "inputs": {
     "actions-runner": {
